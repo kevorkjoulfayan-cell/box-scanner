@@ -582,7 +582,7 @@ $('wizbtn').onclick = () => {
     const k = l.filter(b => !b.dup); if (!k.length) continue;
     const code = wizCode(c); if (!code) { miss.push(c); continue; }
     const q = (Math.round(k.reduce((s, b) => s + b.net, 0) * 1000) / 1000).toFixed(3);
-    rows.push([code, '', '', '', '', '', '', '', '', q, '', '', '', '', `${k.length} ${k.length === 1 ? 'box' : 'boxes'}`].join(','));
+    rows.push([code, '', '', '', '', '', '', 'Kg', '', q, '', '', '', '', `${k.length} ${k.length === 1 ? 'box' : 'boxes'}`].join(','));
   }
   if (!rows.length) { say(miss.length ? 'None of these cuts has a Wizard code.' : 'No boxes in this order.', 'bad'); return; }
   const url = URL.createObjectURL(new Blob([[head, ...rows].join('\r\n') + '\r\n'], { type: 'text/csv' }));
