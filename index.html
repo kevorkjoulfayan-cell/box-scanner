@@ -362,10 +362,11 @@ function beep(ok = true) {
       o.start(t); o.stop(t + .09);
     } else {
       // buzzer: two rough low pulses (bzz-bzz)
-      for (const at of [0, .25]) {
+      // loud alarm buzz: 3 pulses of two clashing square tones (phone speakers are loudest around 500-2000 Hz)
+      for (const at of [0, .22, .44]) for (const f of [520, 554]) {
         const o = audio.createOscillator(), g = audio.createGain();
-        o.type = 'square'; o.frequency.value = 340; g.gain.value = .35; o.connect(g); g.connect(audio.destination);
-        o.start(t + at); o.stop(t + at + .18);
+        o.type = 'square'; o.frequency.value = f; g.gain.value = .45; o.connect(g); g.connect(audio.destination);
+        o.start(t + at); o.stop(t + at + .16);
       }
     }
   } catch {}
