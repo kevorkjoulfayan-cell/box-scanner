@@ -117,6 +117,622 @@ header h1{font-size:28px}
     <button id="copytot" type="button">Copy totals per cut</button>
     <button id="copyw" type="button">Copy every box weight</button>
     <button id="xlsone" type="button">Download Excel (this order)</button>
+    <button id="wizbtn" type="button">File for Wizard</button>
+  </div>
+  <form class="done" id="donef">
+    <input id="inv" placeholder="Invoice no. (optional)" autocomplete="off">
+    <button class="primary" type="submit">Order done</button>
+  </form>
+</div>
+
+<style>
+#orders h2{font-size:22px;margin:8px 0 6px}
+#orders ul{list-style:none;margin:0;padding:0}
+#orders li button{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px 0;min-height:56px;font-weight:400}
+#orders li b{font-weight:600}
+#orders .st{font-size:13px;color:var(--mute)}
+#orders .open .st{color:var(--red);font-weight:600}
+#orders .r{text-align:right;font-variant-numeric:tabular-nums}
+</style>
+<section class="wrap" id="orders" hidden>
+  <h2>Today's orders</h2>
+  <ul id="olist"><li class="mute">No orders yet today.</li></ul>
+  <div class="actions"><button id="xlsall" type="button">Download Excel (all orders, last 14 days)</button></div>
+  <p class="mute">Point the camera at the square code on each label: it beeps when a box is added. A box already scanned in the last 14 days is stopped. To add the best-before date, point at the middle long barcode right after. Everything saves to your Google Sheet. <a href="#" id="reset">Change Sheet link</a></p>
+</section>
+
+<style>
+dialog{border:0;border-radius:16px;padding:20px;width:min(94vw,480px);background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:#0008}
+dialog h2{font-size:24px;margin-bottom:6px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.chips button{flex:1 1 120px}
+.dlgrow{display:flex;gap:8px;margin-top:12px}
+.dlgrow>*{flex:1}
+</style>
+<dialog id="cutdlg">
+  <h2>Which cut is this?</h2>
+  <p class="mute" id="cutinfo"></p>
+  <div class="chips" id="cutchips"></div>
+  <div class="dlgrow"><input id="cutother" placeholder="Other cut name"><button id="cutok" type="button">Save</button></div>
+  <p class="mute">Asked once per product code. Every phone remembers it after this.</p>
+</dialog>
+<dialog id="mandlg">
+  <h2>Type a box</h2>
+  <p class="mute">For a label that won't scan.</p>
+  <select id="mancut" aria-label="Cut"></select>
+  <div class="dlgrow"><input id="mankg" inputmode="decimal" placeholder="Net kg, e.g. 13.652" aria-label="Net kg"></div>
+  <div class="dlgrow"><button id="mancancel" type="button">Cancel</button><button id="manok" class="primary" type="button">Add box</button></div>
+</dialog>
+<dialog id="dupdlg">
+  <h2 id="duph">Already scanned</h2>
+  <p id="duptxt"></p>
+  <div class="dlgrow"><button id="dupskip" class="primary" type="button">Don't add</button><button id="dupadd" type="button">Add anyway</button></div>
+</dialog>
+
+<script>
+// Label parsing for Marfrig chilled beef boxes (and any GS1-128 label). Plain script, no imports.
+const Parse = (() => {
+  // Square code (DataMatrix), Marfrig layout seen on 18-12-2026:
+  // 200000 | 8946 (cut code) | 0202400632212600018841 (box no.) | 14460 (gross g) | 013652 (net g) | 00808 (tare g) | 0A
+  function dm(text) {
+    const m = /^(\d{6})(\d{4})(\d{22})(\d{5})(\d{6})(\d{5})(.*)$/.exec(text.trim());
+    if (!m) return null;
+    const gross = +m[4] / 1000, net = +m[5] / 1000, tare = +m[6] / 1000;
+    const ok = net > 0.5 && net < 60 && Math.abs(gross - net - tare) < 0.002;
+    if (!ok) return null;
+    return { id: m[3], code: 'M' + m[2], net, gross, src: 'square code' };
+  }
+  // YYMMDD -> YYYY-MM-DD (day 00 = last day of the month)
+  function ymd(v) {
+    if (!/^\d{6}$/.test(v)) return '';
+    const y = 2000 + +v.slice(0, 2), m = +v.slice(2, 4); let d = +v.slice(4, 6);
+    if (m < 1 || m > 12) return '';
+    if (!d) d = new Date(y, m, 0).getDate();
+    return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  }
+  // GS1-128 in "HRI" text: (01)...(3103)013652(3303)...
+  function gs1(text) {
+    const ais = {};
+    for (const m of text.matchAll(/\((\d{2,4})\)([^(]*)/g)) ais[m[1]] = m[2];
+    if (!Object.keys(ais).length) return null;
+    const out = {};
+    for (const [ai, v] of Object.entries(ais)) {
+      if (/^310\d$/.test(ai)) out.net = +v / 10 ** +ai[3];
+      if (/^330\d$/.test(ai)) out.gross = +v / 10 ** +ai[3];
+      if (ai === '01') out.gtin = v;
+      if (ai === '00') out.sscc = v;
+      if (ai === '11') out.prod = ymd(v);
+      if (ai === '15' || ai === '17') out.exp = ymd(v);
+    }
+    return out;
+  }
+  const FIX = { '00': 18, '01': 14, '02': 14, '11': 6, '13': 6, '15': 6, '17': 6 };
+  function gs1raw(text) {
+    let t = text.replace(/^\][A-Za-z]\d/, '').replace(/^\x1d/, '');
+    if (!/^\d{2}/.test(t)) return null;
+    let out = '', i = 0, guard = 0;
+    while (i < t.length && guard++ < 20) {
+      const two = t.slice(i, i + 2), four = t.slice(i, i + 4);
+      let ai, len;
+      if (FIX[two]) { ai = two; len = FIX[two]; }
+      else if (/^3[1-6]\d\d$/.test(four)) { ai = four; len = 6; }
+      else if (['10', '21', '30', '37'].includes(two)) { ai = two; len = -1; }
+      else if (/^7030$/.test(four)) { ai = four; len = -1; }
+      else return null;
+      i += ai.length;
+      let v;
+      if (len > 0) { v = t.slice(i, i + len); i += len; if (t[i] === '\x1d') i++; }
+      else { const g = t.indexOf('\x1d', i); v = g < 0 ? t.slice(i) : t.slice(i, g); i = g < 0 ? t.length : g + 1; }
+      out += '(' + ai + ')' + v;
+    }
+    return out || null;
+  }
+  // One code typed in by a handheld scanner.
+  function scanned(text) {
+    const t = text.trim();
+    const d = dm(t.replace(/^\][A-Za-z]\d/, ''));
+    if (d) return { boxes: [d] };
+    const h = /^\(\d/.test(t) ? t : gs1raw(t);
+    if (h) {
+      const r = boxes([{ format: 'Code128', text: h }]); if (r.boxes.length) return r;
+      const x = gs1(h); if (x && (x.exp || x.prod)) return { boxes: [], dates: { exp: x.exp || '', prod: x.prod || '' } };
+    }
+    return { boxes: [], note: 'That code has no weight in it. Scan the square code on the label.' };
+  }
+  // Turn all codes read from one photo into boxes.
+  function boxes(results) {
+    const dms = [], g = [], serials = [];
+    for (const r of results) {
+      if (r.format === 'DataMatrix') { const b = dm(r.text); if (b) dms.push(b); }
+      else if (/^\(\d/.test(r.text)) { const x = gs1(r.text); if (x) g.push(x); }
+      else if (/^\d{22}$/.test(r.text.trim())) serials.push(r.text.trim());
+    }
+    // Dates (best before / production) from the long barcodes: used when the photo shows one date only
+    const exps = [...new Set(g.map(x => x.exp).filter(Boolean))], prods = [...new Set(g.map(x => x.prod).filter(Boolean))];
+    const dates = b => { if (exps.length === 1) b.exp = exps[0]; if (prods.length === 1) b.prod = prods[0]; return b; };
+    const seen = new Set(), list = [];
+    for (const b of dms) if (!seen.has(b.id)) { seen.add(b.id); list.push(b); }
+    if (list.length) {
+      // Add the barcode product code when the photo holds exactly one label.
+      const w = g.find(x => x.net != null);
+      if (list.length === 1 && w && Math.abs(w.net - list[0].net) < 0.0015) list[0].gtin = w.gtin;
+      return { boxes: list.map(dates) };
+    }
+    const weights = g.filter(x => x.net != null);
+    if (weights.length === 1) {
+      const w = weights[0], sscc = g.find(x => x.sscc)?.sscc;
+      const id = serials.length === 1 ? serials[0] : sscc ? 'S' + sscc : 'W' + (w.gtin || '') + '-' + w.net + '-' + (w.prod || '');
+      return { boxes: [dates({ id, code: w.gtin ? 'G' + w.gtin : '', gtin: w.gtin, net: w.net, gross: w.gross, src: 'long barcode' })] };
+    }
+    if (exps.length || prods.length) return { boxes: [], dates: { exp: exps.length === 1 ? exps[0] : '', prod: prods.length === 1 ? prods[0] : '' } };
+    if (weights.length > 1) return { boxes: [], note: 'Several long barcodes but no square codes: take the photo of one label at a time.' };
+    return { boxes: [], note: results.length ? 'A code was read but it holds no weight. Get the whole label in the photo.' : 'No code found. Hold the phone closer, keep it still, and make sure the label is lit.' };
+  }
+  return { dm, gs1, gs1raw, scanned, boxes, ymd };
+})();
+if (typeof module !== 'undefined') module.exports = Parse;
+
+</script>
+<script src="https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.8/dist/iife/reader/index.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const CUTS = ['Knuckle','Topside','Flat','Eyeround','Striploin','Cuberoll','Heart of Rump','Tenderloin','Heel','Neck','Shoulder','Chuck','Brisket','Chuck-Tender'];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+const dayOf = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const today = () => dayOf(new Date());
+const kg = n => (Math.round(n * 1000) / 1000).toFixed(3);
+const fmtD = d => d ? d.slice(8, 10) + '-' + d.slice(5, 7) + '-' + d.slice(0, 4) : '';
+const daysLeft = d => d ? Math.round((new Date(d + 'T12:00') - new Date()) / 864e5) : null;
+const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+
+let orders = {}, cuts = {}, curId = null;
+
+// ---------- Google Sheet connection ----------
+let API = ls.get('bs-api') || '', KEY = ls.get('bs-key') || '';
+const q = new URLSearchParams(location.search);
+if (q.get('api') && q.get('key')) { API = q.get('api'); KEY = q.get('key'); ls.set('bs-api', API); ls.set('bs-key', KEY); history.replaceState(null, '', location.pathname); }
+
+const queue = []; let sending = false;
+function send(op) { queue.push({ ...op, key: KEY }); ls.set('bs-queue', JSON.stringify(queue)); pump(); }
+async function pump() {
+  if (sending || !queue.length) return;
+  sending = true; net();
+  try {
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(queue[0]) });
+    const j = await r.json();
+    if (j.error === 'key') { say('The key is wrong. Tap "Change Sheet link" at the bottom.', 'bad'); sending = false; net(); return; }
+    queue.shift(); ls.set('bs-queue', JSON.stringify(queue));
+  } catch { sending = false; net(); setTimeout(pump, 5000); return; }
+  sending = false; net(); pump();
+}
+try { queue.push(...JSON.parse(ls.get('bs-queue') || '[]')); } catch {}
+function net() { $('net').textContent = !API ? 'Not connected' : queue.length ? `Saving… (${queue.length})` : 'Saved to Google Sheet'; }
+
+async function load(first) {
+  if (queue.length || sending) return; // don't overwrite scans that are still being saved
+  try {
+    const since = dayOf(new Date(Date.now() - 14 * 864e5));
+    const r = await fetch(`${API}?key=${encodeURIComponent(KEY)}&since=${since}`);
+    const j = await r.json();
+    if (j.error) { if (first) return 'key'; return; }
+    if (queue.length || sending) return;
+    orders = j.orders || {}; cuts = j.cuts || {}; ls.set('bs-cache', JSON.stringify({ orders, cuts }));
+    render(); net();
+    return 'ok';
+  } catch { if (first) return 'net'; }
+}
+
+// ---------- decoder ----------
+const ready = (async () => {
+  await ZXingWASM.prepareZXingModule({ overrides: { locateFile: (p, pre) => p.endsWith('.wasm') ? 'https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.8/dist/reader/zxing_reader.wasm' : pre + p }, fireImmediately: true });
+})();
+ready.catch(() => say('The barcode reader did not load. Reload the page.', 'bad'));
+const OPTS = { formats: ['DataMatrix', 'Code128'], tryHarder: true, maxNumberOfSymbols: 6, textMode: 'HRI' };
+
+// ---------- messages and sound ----------
+let msgT, audio;
+function say(t, kind) { const m = $('msg'); m.textContent = t; m.className = 'show ' + (kind || ''); clearTimeout(msgT); if (kind !== 'bad') msgT = setTimeout(() => m.className = '', 5000); }
+function beep(ok = true) {
+  try {
+    audio ||= new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = ok ? 1760 : 300; g.gain.value = .15; o.connect(g); g.connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + (ok ? .09 : .3));
+  } catch {}
+  try { navigator.vibrate?.(ok ? 60 : [80, 60, 80]); } catch {}
+}
+
+// ---------- saving ----------
+function saveHead(id) { const o = orders[id]; if (o) send({ op: 'order', id, order: { day: o.day, client: o.client, status: o.status, invoice: o.invoice, created: o.created } }); }
+function cache() { ls.set('bs-cache', JSON.stringify({ orders, cuts })); }
+function saveCut(code, cut) { cuts[code] = cut; cache(); send({ op: 'cut', code, cut }); }
+function findBox(id) {
+  for (const [oid, o] of Object.entries(orders)) for (const b of o.boxes || []) if (b.id === id) return { o, b, oid };
+  return null;
+}
+function sameWeight(b) {
+  for (const x of orders[curId]?.boxes || []) if (x.cut === b.cut && Math.abs(x.net - b.net) < 0.0005 && x.id !== b.id) return x;
+  return null;
+}
+
+// ---------- dialogs ----------
+const dialogOpen = () => !!document.querySelector('dialog[open]');
+function askCut(info) {
+  return new Promise(res => {
+    const d = $('cutdlg'); $('cutinfo').textContent = info;
+    $('cutchips').innerHTML = CUTS.map(c => `<button type="button" data-c="${esc(c)}">${esc(c)}</button>`).join('');
+    $('cutother').value = '';
+    let v = null; const done = c => { v = c; d.close(); };
+    $('cutchips').onclick = e => { const c = e.target.closest('button')?.dataset.c; if (c) done(c); };
+    $('cutok').onclick = () => { const c = $('cutother').value.trim(); if (c) done(c); };
+    d.onclose = () => res(v); d.showModal();
+  });
+}
+function ask(title, text) {
+  return new Promise(res => {
+    const d = $('dupdlg'); $('duph').textContent = title; $('duptxt').textContent = text;
+    let v = false; $('dupskip').onclick = () => { v = false; d.close(); }; $('dupadd').onclick = () => { v = true; d.close(); };
+    d.onclose = () => res(v); d.showModal();
+  });
+}
+
+// ---------- adding boxes ----------
+async function addBoxes(found, fromCamera) {
+  if (!orders[curId]) return 0;
+  let added = 0, last = '';
+  for (const b of found) {
+    let cut = (b.code && cuts[b.code]) || (b.gtin && cuts['G' + b.gtin]);
+    if (!cut) {
+      beep(true);
+      cut = await askCut(`New product code ${b.code.slice(1)} · box of ${kg(b.net)} kg`);
+      if (!cut) continue;
+      saveCut(b.code, cut);
+    }
+    if (b.gtin && !cuts['G' + b.gtin]) saveCut('G' + b.gtin, cut);
+    const prev = findBox(b.id);
+    if (prev && prev.oid === curId) { if (!fromCamera) say(`That ${prev.b.cut} box is already in this order.`); continue; }
+    if (prev) { beep(false); if (!await ask('Box already scanned', `This ${prev.b.cut} box of ${kg(prev.b.net)} kg was already scanned for ${prev.o.client} on ${prev.o.day}. The same box can't leave twice.`)) continue; }
+    const box = { id: prev ? b.id + '~' + Date.now() : b.id, cut, net: b.net, code: b.code, at: Date.now(), dup: !!prev, exp: b.exp || '', prod: b.prod || '' };
+    if (!prev && sameWeight(box)) { beep(false); if (!await ask('Same weight twice?', `This order already has a ${cut} box of exactly ${kg(b.net)} kg. Is this really a different box?`)) continue; }
+    const o = orders[curId]; if (!o) break;
+    (o.boxes ||= []).push(box); o.updated = Date.now();
+    send({ op: 'addBox', id: curId, box }); added++; last = `${cut} ${kg(b.net)} kg`;
+  }
+  if (added) { cache(); render(); beep(true); say(added === 1 ? `Added ${last}` : `Added ${added} boxes`, 'good'); }
+  return added;
+}
+function attachDates(d, quiet) {
+  const o = orders[curId]; const b = o && [...(o.boxes || [])].reverse().find(x => !x.typed);
+  if (!b || Date.now() - b.at > 5 * 60e3) { if (!quiet) say('Dates read, but scan the square code of the box first.', 'bad'); return; }
+  if (b.exp && quiet) return; // camera keeps seeing the same barcode
+  if (d.exp) b.exp = d.exp; if (d.prod) b.prod = d.prod;
+  send({ op: 'updateBox', id: curId, box: b }); cache(); render(); beep(true);
+  say(`Best before ${fmtD(b.exp)} added to ${b.cut} ${kg(b.net)} kg`, 'good');
+}
+
+// ---------- live camera ----------
+let stream = null, running = false, busy = false;
+const seen = new Map(); // box number -> last time the camera saw it
+const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+$('camstart').onclick = async () => {
+  beep(true); // unlocks sound on iPhone
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  } catch (e) { say('The camera could not start. In Settings > Safari > Camera, allow this site, then try again.', 'bad'); return; }
+  const v = $('video'); v.srcObject = stream; await v.play().catch(() => {});
+  $('camwrap').hidden = false; $('camstart').hidden = true; $('camstop').hidden = false;
+  const tr = stream.getVideoTracks()[0]; $('torch').hidden = !(tr.getCapabilities?.().torch);
+  seen.clear(); running = true; tick();
+};
+function stopCam() { running = false; stream?.getTracks().forEach(t => t.stop()); stream = null; $('camwrap').hidden = true; $('camstart').hidden = false; $('camstop').hidden = true; $('torch').hidden = true; }
+$('camstop').onclick = stopCam;
+let torchOn = false;
+$('torch').onclick = async () => { try { torchOn = !torchOn; await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: torchOn }] }); } catch {} };
+document.addEventListener('visibilitychange', () => { if (document.hidden && running) stopCam(); });
+
+async function tick() {
+  if (!running) return;
+  const v = $('video');
+  if (!busy && !dialogOpen() && v.videoWidth) {
+    busy = true;
+    try {
+      await ready;
+      // read the middle of the picture (inside the frame) at good resolution
+      const w = v.videoWidth, h = v.videoHeight, sx = w * .1, sy = h * .1, sw = w * .8, sh = h * .8;
+      cv.width = sw; cv.height = sh; cx.drawImage(v, sx, sy, sw, sh, 0, 0, sw, sh);
+      const r = await ZXingWASM.readBarcodesFromImageData(cx.getImageData(0, 0, sw, sh), OPTS);
+      const p = Parse.boxes(r), now = Date.now();
+      const fresh = p.boxes.filter(b => !(seen.get(b.id) > now - 4000));
+      for (const b of p.boxes) seen.set(b.id, now);
+      if (r.length) { $('aim').classList.add('hit'); setTimeout(() => $('aim').classList.remove('hit'), 250); }
+      if (fresh.length) await addBoxes(fresh, true);
+      else if (!p.boxes.length && p.dates) attachDates(p.dates, true);
+      else if (!p.boxes.length && r.length) unknownLabel(r);
+    } catch {}
+    busy = false;
+  }
+  setTimeout(tick, 120);
+}
+
+// A code was read but the page doesn't know this label: show what it says (once per code)
+const told = new Map();
+function unknownLabel(r) {
+  const t = r.map(x => x.format + ': ' + x.text).join(' | ');
+  if (told.get(t) > Date.now() - 15000) return;
+  told.set(t, Date.now()); beep(false);
+  say('Code read, but this label type is new. Send Claude a screenshot of this message, or tap "Type a box". Code: ' + t.slice(0, 160), 'bad');
+}
+
+// ---------- photos (fallback) ----------
+$('gal').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  let all = [], note = '', dates = null;
+  for (const f of files) {
+    await ready;
+    const rr = await ZXingWASM.readBarcodes(f, OPTS), p = Parse.boxes(rr);
+    all.push(...p.boxes); if (!p.boxes.length) { note = p.note; if (p.dates) dates = p.dates; if (rr.length && !p.dates) note = 'Code read, but this label type is new. Send Claude a screenshot. Code: ' + rr.map(x => x.format + ': ' + x.text).join(' | ').slice(0, 160); }
+  }
+  if (all.length) await addBoxes(all); else if (dates) attachDates(dates); else say(note || 'No label found.', 'bad');
+};
+
+// ---------- typed box ----------
+$('manbtn').onclick = () => { $('mancut').innerHTML = CUTS.map(c => `<option>${esc(c)}</option>`).join(''); $('mankg').value = ''; $('mandlg').showModal(); };
+$('mancancel').onclick = () => $('mandlg').close();
+$('manok').onclick = () => {
+  const n = parseFloat($('mankg').value.replace(',', '.'));
+  if (!(n > 0 && n < 60)) { $('mankg').focus(); return; }
+  $('mandlg').close();
+  const o = orders[curId], box = { id: 'T' + Date.now(), cut: $('mancut').value, net: n, code: '', at: Date.now(), typed: true };
+  o.boxes.push(box); send({ op: 'addBox', id: curId, box }); cache(); render(); say(`Added ${box.cut} ${kg(n)} kg (typed)`, 'good');
+};
+
+// ---------- orders ----------
+$('orderbar').onsubmit = e => {
+  e.preventDefault();
+  const c = $('client').value.trim(); if (!c) { $('client').focus(); return; }
+  const id = today() + '-' + Date.now().toString(36);
+  orders[id] = { client: c, day: today(), created: Date.now(), updated: Date.now(), status: 'open', invoice: '', boxes: [] };
+  curId = id; seen.clear(); saveHead(id); cache(); $('client').value = ''; render();
+};
+$('olist').onclick = e => { const id = e.target.closest('button')?.dataset.id; if (id) { curId = id; seen.clear(); render(); scrollTo({ top: 0 }); } };
+$('lines').onclick = async e => {
+  const i = e.target.closest('button.x')?.dataset.i; if (i == null) return;
+  const b = orders[curId].boxes[+i];
+  if (!await ask('Remove this box?', `${b.cut} ${kg(b.net)} kg`)) return;
+  const o = orders[curId], j = o.boxes.findIndex(x => x.id === b.id && x.at === b.at);
+  if (j >= 0) { o.boxes.splice(j, 1); send({ op: 'removeBox', id: curId, boxId: b.id }); cache(); }
+  render();
+};
+$('donef').onsubmit = e => {
+  e.preventDefault(); const o = orders[curId]; if (!o) return;
+  if (!(o.boxes || []).length) { send({ op: 'deleteOrder', id: curId }); delete orders[curId]; cache(); say('Empty order removed.', 'good'); curId = null; stopCam(); render(); return; }
+  o.status = 'done'; o.invoice = $('inv').value.trim(); saveHead(curId); cache();
+  say(`Order for ${o.client} closed.`, 'good'); curId = null; stopCam(); $('inv').value = ''; render();
+};
+
+function groups(o) {
+  const g = {};
+  for (const [i, b] of (o.boxes || []).entries()) (g[b.cut] ||= []).push({ ...b, i });
+  return Object.entries(g).sort((a, b) => (CUTS.indexOf(a[0]) + 99) % 99 - (CUTS.indexOf(b[0]) + 99) % 99);
+}
+const counted = o => (o.boxes || []).filter(b => !b.dup);
+async function copy(t, btn) {
+  try { await navigator.clipboard.writeText(t); const old = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => btn.textContent = old, 1500); }
+  catch { say('Copy is blocked here. Press and hold the list to select it instead.', 'bad'); }
+}
+$('copytot').onclick = e => copy(groups(orders[curId]).map(([c, l]) => { const k = l.filter(b => !b.dup); return `${c}\t${k.length} boxes\t${kg(k.reduce((s, b) => s + b.net, 0))}`; }).join('\n'), e.target);
+$('copyw').onclick = e => copy(groups(orders[curId]).map(([c, l]) => c + '\n' + l.filter(b => !b.dup).map(b => kg(b.net)).join('\n')).join('\n\n'), e.target);
+
+// ---------- Excel ----------
+let XL = null;
+const loadXLSX = () => XL ||= new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.onload = () => res(window.XLSX); s.onerror = rej; document.head.append(s); });
+async function exportXlsx(ids, name, btn) {
+  const old = btn.textContent; btn.textContent = 'Preparing…'; btn.disabled = true;
+  try {
+    const X = await loadXLSX();
+    const list = ids.map(id => orders[id]).filter(Boolean).sort((a, b) => a.created - b.created);
+    const boxes = [['Date', 'Client', 'Status', 'Invoice', 'Cut', 'Net kg', 'Best before', 'Production', 'Box no.', 'Scanned at', 'Note']];
+    const tots = [['Date', 'Client', 'Invoice', 'Cut', 'Boxes', 'Net kg']];
+    for (const o of list) {
+      for (const b of o.boxes || []) { const t = new Date(b.at); boxes.push([o.day, o.client, o.status, o.invoice || '', b.cut, b.net, fmtD(b.exp), fmtD(b.prod), b.typed ? '' : String(b.id).replace(/~.*/, ''), pad(t.getHours()) + ':' + pad(t.getMinutes()), b.dup ? 'scanned twice, not counted' : b.typed ? 'typed by hand' : '']); }
+      for (const [c, l] of groups(o)) { const k = l.filter(b => !b.dup); tots.push([o.day, o.client, o.invoice || '', c, k.length, Math.round(k.reduce((s, b) => s + b.net, 0) * 1000) / 1000]); }
+    }
+    const wb = X.utils.book_new(), w1 = X.utils.aoa_to_sheet(tots), w2 = X.utils.aoa_to_sheet(boxes);
+    w1['!cols'] = [{ wch: 11 }, { wch: 24 }, { wch: 12 }, { wch: 16 }, { wch: 7 }, { wch: 10 }];
+    w2['!cols'] = [{ wch: 11 }, { wch: 24 }, { wch: 7 }, { wch: 12 }, { wch: 16 }, { wch: 9 }, { wch: 11 }, { wch: 11 }, { wch: 24 }, { wch: 8 }, { wch: 24 }];
+    for (const [ws, n] of [[w1, tots.length], [w2, boxes.length]]) for (let r = 2; r <= n; r++) if (ws['F' + r]) ws['F' + r].z = '0.000';
+    X.utils.book_append_sheet(wb, w1, 'Totals per cut'); X.utils.book_append_sheet(wb, w2, 'Every box');
+    const url = URL.createObjectURL(new Blob([X.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch { say('Could not make the Excel file. Try again.', 'bad'); }
+  btn.textContent = old; btn.disabled = false;
+}
+$('xlsone').onclick = e => { const o = orders[curId]; if (o) exportXlsx([curId], `${o.day} ${o.client.replace(/[^\p{L}\p{N} ._-]/gu, '')}.xlsx`, e.target); };
+// ---------- Wizard import file (Functions > Import Sales from File) ----------
+const WIZ = {'Knuckle':'100','Topside':'101','Heart of Rump':'102','Striploin':'103','Tenderloin':'104','Cuberoll':'105','Flat':'106','Eyeround':'107','Heel':'108','Neck':'109','Shoulder':'110','Chuck':'111','Chuck-Tender':'112','Brisket':'113','Baby Top':'114','Flank':'116','Chain of Rump':'117','Picanha':'119','Mixed':'120'};
+const wizCode = c => WIZ[c] || WIZ[Object.keys(WIZ).find(k => k.toLowerCase() === String(c).trim().toLowerCase())];
+$('wizbtn').onclick = () => {
+  const o = orders[curId]; if (!o) return;
+  const head = 'product,supplier_code,barcode,color,size,cupsize,sn,unit,selling_price,qty,disc_pc,length,width,height,description';
+  const rows = [], miss = [];
+  for (const [c, l] of groups(o)) {
+    const k = l.filter(b => !b.dup); if (!k.length) continue;
+    const code = wizCode(c); if (!code) { miss.push(c); continue; }
+    const q = (Math.round(k.reduce((s, b) => s + b.net, 0) * 1000) / 1000).toFixed(3);
+    rows.push([code, '', '', '', '', '', '', '', '', q, '', '', '', '', `${k.length} ${k.length === 1 ? 'box' : 'boxes'}`].join(','));
+  }
+  if (!rows.length) { say(miss.length ? 'None of these cuts has a Wizard code.' : 'No boxes in this order.', 'bad'); return; }
+  const url = URL.createObjectURL(new Blob([[head, ...rows].join('\r\n') + '\r\n'], { type: 'text/csv' }));
+  const a = document.createElement('a'); a.href = url; a.download = `wizard ${o.day} ${o.client.replace(/[^A-Za-z0-9 ._-]/g, '')}.csv`.replace(/\s+/g, ' ');
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+  say(miss.length ? `Wizard file made. Left out (no Wizard code): ${miss.join(', ')}` : 'Wizard file made. In Wizard: save the invoice, then Functions > Import Sales from File.', miss.length ? 'bad' : 'good');
+};
+$('xlsall').onclick = e => exportXlsx(Object.keys(orders), `Box scans to ${today()}.xlsx`, e.target);
+
+// ---------- screen ----------
+function render() {
+  const o = orders[curId];
+  $('cur').hidden = $('detail').hidden = !o;
+  if (o) {
+    const k = counted(o);
+    $('curname').textContent = o.client;
+    $('curday').textContent = o.day + (o.status === 'done' ? ' · done' + (o.invoice ? ' · ' + o.invoice : '') : '');
+    $('curkg').textContent = kg(k.reduce((s, b) => s + b.net, 0)) + ' kg';
+    $('curboxes').textContent = k.length + (k.length === 1 ? ' box' : ' boxes');
+    $('lines').innerHTML = groups(o).map(([c, l]) => {
+      const kk = l.filter(b => !b.dup), first = kk.map(b => b.exp).filter(Boolean).sort()[0];
+      return `<div class="cut"><b>${esc(c)}</b><span>${kk.length} · ${kg(kk.reduce((s, b) => s + b.net, 0))} kg${first ? ` · earliest BB ${esc(fmtD(first))}` : ''}</span></div><ul>` +
+        l.map((b, j) => `<li class="${b.dup ? 'dup' : ''}"><span class="n">${j + 1}</span><span class="id">${b.typed ? 'typed by hand' : b.dup ? 'scanned twice: not counted' : 'box …' + esc(String(b.id).slice(-6))}${b.exp ? ` · <span class="${daysLeft(b.exp) < 21 ? 'late' : ''}">BB ${esc(fmtD(b.exp))}</span>` : ''}</span><span class="kg">${kg(b.net)}</span><button class="x" type="button" data-i="${b.i}" aria-label="Remove box">×</button></li>`).join('') + '</ul>';
+    }).join('') || '<p class="mute">No boxes yet. Start scanning.</p>';
+    $('inv').value = o.invoice || '';
+    document.querySelector('#donef .primary').textContent = (o.boxes || []).length ? 'Order done' : 'Remove empty order';
+  }
+  const list = Object.entries(orders).filter(([, x]) => x.day === today()).sort((a, b) => b[1].created - a[1].created);
+  $('olist').innerHTML = list.length ? list.map(([id, x]) => { const k = counted(x); return `<li class="${esc(x.status)}"><button type="button" data-id="${esc(id)}"><span><b>${esc(x.client)}</b><br><span class="st">${x.status === 'open' ? 'Open' : 'Done' + (x.invoice ? ' · ' + esc(x.invoice) : '')}</span></span><span class="r">${kg(k.reduce((s, b) => s + b.net, 0))} kg<br><span class="st">${k.length} ${k.length === 1 ? 'box' : 'boxes'}</span></span></button></li>`; }).join('') : '<li class="mute">No orders yet today.</li>';
+  $('clients').innerHTML = [...new Set(Object.values(orders).map(x => x.client))].map(c => `<option value="${esc(c)}">`).join('');
+}
+
+// ---------- start ----------
+function showApp(on) { $('setup').hidden = on; $('app').hidden = $('orders').hidden = !on; }
+$('setupf').onsubmit = async e => {
+  e.preventDefault();
+  API = $('apiurl').value.trim(); KEY = $('apikey').value.trim();
+  $('setupmsg').textContent = 'Checking…';
+  const r = await load(true);
+  if (r === 'ok') { ls.set('bs-api', API); ls.set('bs-key', KEY); showApp(true); net(); setInterval(() => load(), 15000); }
+  else $('setupmsg').textContent = r === 'key' ? 'The link works but the key is wrong.' : 'Could not reach that link. Check it is the web app link ending in /exec.';
+};
+$('reset').onclick = e => { e.preventDefault(); $('apiurl').value = API; $('apikey').value = KEY; showApp(false); };
+
+try { const c = JSON.parse(ls.get('bs-cache') || 'null'); if (c) { orders = c.orders || {}; cuts = c.cuts || {}; } } catch {}
+if (API && KEY) { showApp(true); render(); net(); load(); pump(); setInterval(() => load(), 15000); }
+else showApp(false);
+}
+</script>
+</body>
+</html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Box scanner">
+<title>Box scanner</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&family=Archivo:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--mute:light-dark(#666,#a8a8a8);--line:light-dark(#e2e2e2,#2a2a2a);--soft:light-dark(#f4f4f4,#1a1a1a);--red:#e4002b;--ok:light-dark(#0a7a3e,#4cc982)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:Archivo,system-ui,sans-serif;font-stretch:112%;font-weight:800;line-height:1.05;margin:0}
+button,input,select{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;border-radius:10px;border:2px solid var(--ink);background:var(--bg);padding:0 16px;font-weight:600;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+input,select{min-height:44px;border:2px solid var(--line);border-radius:10px;background:var(--bg);padding:0 12px;width:100%}
+.wrap{max-width:720px;margin:0 auto;padding:16px}
+.mute{color:var(--mute);font-size:14px}
+.primary{background:var(--ink);color:var(--bg)}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--ink);color:var(--bg)}
+header .wrap{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding-block:14px}
+header h1{font-size:28px}
+#net{font-size:13px;opacity:.75;text-align:right}
+</style>
+<header><div class="wrap"><h1>Box scanner</h1><div id="net">Starting…</div></div></header>
+
+<style>
+#setup{border:3px solid var(--ink);border-radius:16px;padding:16px;margin:16px}
+#setup h2{font-size:22px;margin-bottom:8px}
+#setup label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
+</style>
+<section id="setup" hidden>
+  <h2>Connect to your Google Sheet</h2>
+  <p class="mute">Once per phone. Paste the web app link from the Sheet's script and the key you chose.</p>
+  <form id="setupf">
+    <label for="apiurl">Web app link</label><input id="apiurl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+    <label for="apikey">Key</label><input id="apikey" autocomplete="off">
+    <p><button class="primary" type="submit">Connect</button></p>
+  </form>
+  <p class="mute" id="setupmsg"></p>
+</section>
+
+<style>
+#orderbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin-bottom:14px}
+#orderbar label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
+.cur{border-top:6px solid var(--ink);padding-top:12px;margin-bottom:12px;display:flex;justify-content:space-between;gap:12px;align-items:end;flex-wrap:wrap}
+.cur h2{font-size:30px}
+.tot{text-align:right}
+.tot .big{font-size:44px}
+#camwrap{position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:4/3}
+#video{width:100%;height:100%;object-fit:cover;display:block}
+#aim{position:absolute;inset:18% 14%;border:3px solid #fff;border-radius:14px;box-shadow:0 0 0 999px #0006;pointer-events:none;transition:border-color .15s}
+#aim.hit{border-color:#3ddc84}
+#camhint{position:absolute;left:0;right:0;bottom:8px;text-align:center;color:#fff;font-size:14px;text-shadow:0 1px 3px #000}
+.shot{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:110px;background:var(--red);color:#fff;border:0;border-radius:16px;font-family:Archivo,system-ui,sans-serif;font-stretch:112%;font-weight:800;font-size:26px;cursor:pointer}
+.shot svg{width:40px;height:40px;flex:none}
+.row2{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.row2>*{flex:1 1 140px}
+.gal{display:flex;align-items:center;justify-content:center;min-height:44px;border:2px solid var(--ink);border-radius:10px;font-weight:600;cursor:pointer}
+#msg{margin:12px 0;padding:12px 14px;border-radius:10px;background:var(--soft);display:none}
+#msg.show{display:block}
+#msg.bad{background:var(--red);color:#fff}
+#msg.good{border-left:6px solid var(--ok)}
+</style>
+<main class="wrap" id="app" hidden>
+  <form id="orderbar">
+    <div><label for="client">Client</label><input id="client" list="clients" autocomplete="off" placeholder="Client name"></div>
+    <button id="newbtn" type="submit">New order</button>
+    <datalist id="clients"></datalist>
+  </form>
+
+  <section id="cur" hidden>
+    <div class="cur">
+      <div><div class="mute" id="curday"></div><h2 id="curname"></h2></div>
+      <div class="tot"><div class="big" id="curkg">0.000</div><div class="mute" id="curboxes">0 boxes</div></div>
+    </div>
+    <div id="camwrap" hidden><video id="video" playsinline muted></video><div id="aim"></div><div id="camhint">Point at the square code on the label</div></div>
+    <button class="shot" id="camstart" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V5h3M17 5h3v2M20 17v2h-3M7 19H4v-2M8 9v6M11 9v6M14 9v6M17 9v6"/></svg>
+      <span>Start scanning</span></button>
+    <div class="row2">
+      <button id="camstop" type="button" hidden>Stop camera</button>
+      <button id="torch" type="button" hidden>Light</button>
+      <label class="gal"><input id="gal" type="file" accept="image/*" multiple hidden>Photo instead</label>
+      <button id="manbtn" type="button">Type a box</button>
+    </div>
+    <div id="msg" role="status"></div>
+  </section>
+</main>
+
+<style>
+#lines .cut{display:flex;justify-content:space-between;gap:8px;padding:10px 0 6px;border-bottom:2px solid var(--ink);margin-top:14px;font-weight:600;flex-wrap:wrap}
+#lines .cut b{font-family:Archivo,system-ui,sans-serif;font-stretch:112%;font-weight:800}
+#lines ul{list-style:none;margin:0;padding:0}
+#lines li{display:grid;grid-template-columns:2.2em minmax(0,1fr) auto 44px;align-items:center;gap:8px;border-bottom:1px solid var(--line);min-height:44px}
+#lines li .n{color:var(--mute);font-size:14px}
+#lines li .kg{font-variant-numeric:tabular-nums;font-weight:600;text-align:right}
+#lines li .id{color:var(--mute);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lines li.dup{background:light-dark(#ffe3e8,#3a0d16)}
+#lines .late{color:var(--red);font-weight:600}
+.x{border:0;min-height:44px;width:44px;padding:0;font-size:22px;color:var(--mute)}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}
+.actions>*{flex:1 1 150px}
+.done{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-bottom:24px}
+</style>
+<div class="wrap" id="detail" hidden>
+  <div id="lines"></div>
+  <div class="actions">
+    <button id="copytot" type="button">Copy totals per cut</button>
+    <button id="copyw" type="button">Copy every box weight</button>
+    <button id="xlsone" type="button">Download Excel (this order)</button>
   </div>
   <form class="done" id="donef">
     <input id="inv" placeholder="Invoice no. (optional)" autocomplete="off">
