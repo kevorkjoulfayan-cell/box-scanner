@@ -267,6 +267,9 @@ const Parse = (() => {
       return { boxes: [dates({ id, code: w.gtin ? 'G' + w.gtin : '', gtin: w.gtin, net: w.net, gross: w.gross, src: 'long barcode' })] };
     }
     if (exps.length || prods.length) return { boxes: [], dates: { exp: exps.length === 1 ? exps[0] : '', prod: prods.length === 1 ? prods[0] : '' } };
+    // Other GS1 barcodes on the label (box no. (00), product (01) without weight): not an error, just nothing to add
+    if (!results.some(r => r.format === 'DataMatrix') && results.every(r => { const t = r.text.trim(); return /^\(\d/.test(t) || gs1raw(t.replace(/<GS>/g, '\x1d')); }))
+      return { boxes: [], quiet: true, note: 'That barcode has no weight. Point at the long barcode with (3103), or the square code.' };
     if (weights.length > 1) return { boxes: [], note: 'Several long barcodes but no square codes: take the photo of one label at a time.' };
     // Some Marfrig plants (e.g. SIF 2015) put only "200" + cut code in the square code; the weight is in the long barcode (3103).
     if (results.some(r => r.format === 'DataMatrix' && /^200\d{4}$/.test(r.text.trim())))
@@ -288,6 +291,15 @@ const pad = n => String(n).padStart(2, '0');
 const dayOf = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 const today = () => dayOf(new Date());
 const kg = n => (Math.round(n * 1000) / 1000).toFixed(3);
+// Google Sheets turns dates into text like "Sat Dec 19 2026 00:00:00 GMT+0200": bring them back to YYYY-MM-DD
+const MON = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
+function normD(v) {
+  v = String(v || '').trim(); if (!v || /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  let m = /^(?:\w{3} )?([A-Z][a-z]{2}) (\d{1,2}) (\d{4})/.exec(v);
+  if (m && MON[m[1]]) return m[3] + '-' + String(MON[m[1]]).padStart(2, '0') + '-' + m[2].padStart(2, '0');
+  m = /^(\d{4})-(\d{2})-(\d{2})T/.exec(v); if (m) { const d = new Date(v); if (!isNaN(d)) return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  return v;
+}
 const fmtD = d => d ? d.slice(8, 10) + '-' + d.slice(5, 7) + '-' + d.slice(0, 4) : '';
 const daysLeft = d => d ? Math.round((new Date(d + 'T12:00') - new Date()) / 864e5) : null;
 const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
@@ -323,7 +335,8 @@ async function load(first) {
     const j = await r.json();
     if (j.error) { if (first) return 'key'; return; }
     if (queue.length || sending) return;
-    orders = j.orders || {}; cuts = j.cuts || {}; ls.set('bs-cache', JSON.stringify({ orders, cuts }));
+    orders = j.orders || {}; cuts = j.cuts || {};
+    for (const o of Object.values(orders)) { o.day = normD(o.day); for (const b of o.boxes || []) { b.exp = normD(b.exp); b.prod = normD(b.prod); } } ls.set('bs-cache', JSON.stringify({ orders, cuts }));
     render(); net();
     return 'ok';
   } catch { if (first) return 'net'; }
@@ -455,6 +468,7 @@ async function tick() {
       if (fresh.length) await addBoxes(fresh, true);
       else if (!p.boxes.length && p.dates) attachDates(p.dates, true);
       else if (!p.boxes.length && p.hint) hintOnce(p.note);
+      else if (!p.boxes.length && p.quiet) {}
       else if (!p.boxes.length && r.length) unknownLabel(r);
     } catch {}
     busy = false;
@@ -479,7 +493,7 @@ $('gal').onchange = async e => {
   for (const f of files) {
     await ready;
     const rr = await ZXingWASM.readBarcodes(f, OPTS), p = Parse.boxes(rr);
-    all.push(...p.boxes); if (!p.boxes.length) { note = p.note; if (p.dates) dates = p.dates; if (rr.length && !p.dates && !p.hint) note = 'Code read, but this label type is new. Send Claude a screenshot. Code: ' + rr.map(x => x.format + ': ' + x.text).join(' | ').slice(0, 160); }
+    all.push(...p.boxes); if (!p.boxes.length) { note = p.note; if (p.dates) dates = p.dates; if (rr.length && !p.dates && !p.hint && !p.quiet) note = 'Code read, but this label type is new. Send Claude a screenshot. Code: ' + rr.map(x => x.format + ': ' + x.text).join(' | ').slice(0, 160); }
   }
   if (all.length) await addBoxes(all); else if (dates) attachDates(dates); else say(note || 'No label found.', 'bad');
 };
@@ -591,7 +605,7 @@ function render() {
     $('lines').innerHTML = groups(o).map(([c, l]) => {
       const kk = l.filter(b => !b.dup), first = kk.map(b => b.exp).filter(Boolean).sort()[0];
       return `<div class="cut"><b>${esc(c)}</b><span>${kk.length} · ${kg(kk.reduce((s, b) => s + b.net, 0))} kg${first ? ` · earliest BB ${esc(fmtD(first))}` : ''}</span></div><ul>` +
-        l.map((b, j) => `<li class="${b.dup ? 'dup' : ''}"><span class="n">${j + 1}</span><span class="id">${b.typed ? 'typed by hand' : b.dup ? 'scanned twice: not counted' : 'box …' + esc(String(b.id).slice(-6))}${b.exp ? ` · <span class="${daysLeft(b.exp) < 21 ? 'late' : ''}">BB ${esc(fmtD(b.exp))}</span>` : ''}</span><span class="kg">${kg(b.net)}</span><button class="x" type="button" data-i="${b.i}" aria-label="Remove box">×</button></li>`).join('') + '</ul>';
+        l.map((b, j) => `<li class="${b.dup ? 'dup' : ''}"><span class="n">${j + 1}</span><span class="id">${b.typed ? 'typed by hand' : b.dup ? 'scanned twice: not counted' : ''}${b.exp ? `${b.typed || b.dup ? ' · ' : ''}<span class="${daysLeft(b.exp) < 21 ? 'late' : ''}">Best before ${esc(fmtD(b.exp))}</span>` : ''}</span><span class="kg">${kg(b.net)}</span><button class="x" type="button" data-i="${b.i}" aria-label="Remove box">×</button></li>`).join('') + '</ul>';
     }).join('') || '<p class="mute">No boxes yet. Start scanning.</p>';
     $('inv').value = o.invoice || '';
     document.querySelector('#donef .primary').textContent = (o.boxes || []).length ? 'Order done' : 'Remove empty order';
