@@ -355,11 +355,21 @@ function say(t, kind) { const m = $('msg'); m.textContent = t; m.className = 'sh
 function beep(ok = true) {
   try {
     audio ||= new (window.AudioContext || window.webkitAudioContext)();
-    const o = audio.createOscillator(), g = audio.createGain();
-    o.frequency.value = ok ? 1760 : 300; g.gain.value = .15; o.connect(g); g.connect(audio.destination);
-    o.start(); o.stop(audio.currentTime + (ok ? .09 : .3));
+    const t = audio.currentTime;
+    if (ok) {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = 1760; g.gain.value = .15; o.connect(g); g.connect(audio.destination);
+      o.start(t); o.stop(t + .09);
+    } else {
+      // buzzer: two rough low pulses (bzz-bzz)
+      for (const at of [0, .28]) {
+        const o = audio.createOscillator(), g = audio.createGain();
+        o.type = 'sawtooth'; o.frequency.value = 130; g.gain.value = .22; o.connect(g); g.connect(audio.destination);
+        o.start(t + at); o.stop(t + at + .2);
+      }
+    }
   } catch {}
-  try { navigator.vibrate?.(ok ? 60 : [80, 60, 80]); } catch {}
+  try { navigator.vibrate?.(ok ? 60 : [200, 80, 200]); } catch {}
 }
 
 // ---------- saving ----------
