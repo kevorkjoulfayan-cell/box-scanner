@@ -247,6 +247,7 @@ const Parse = (() => {
       if (r.format === 'DataMatrix') { const b = dm(r.text); if (b) dms.push(b); }
       else if (/^\(\d/.test(r.text)) { const x = gs1(r.text); if (x) g.push(x); }
       else if (/^\d{22}$/.test(r.text.trim())) serials.push(r.text.trim());
+      else { const h = gs1raw(r.text.replace(/<GS>/g, '\x1d')); const x = h && gs1(h); if (x && (x.net != null || x.exp || x.prod)) g.push(x); }
     }
     // Dates (best before / production) from the long barcodes: used when the photo shows one date only
     const exps = [...new Set(g.map(x => x.exp).filter(Boolean))], prods = [...new Set(g.map(x => x.prod).filter(Boolean))];
@@ -261,8 +262,8 @@ const Parse = (() => {
     }
     const weights = g.filter(x => x.net != null);
     if (weights.length === 1) {
-      const w = weights[0], sscc = g.find(x => x.sscc)?.sscc;
-      const id = serials.length === 1 ? serials[0] : sscc ? 'S' + sscc : 'W' + (w.gtin || '') + '-' + w.net + '-' + (w.prod || '');
+      const w = weights[0];
+      const id = serials.length === 1 ? serials[0] : 'W' + (w.gtin || '') + '-' + w.net + '-' + (w.gross || '');
       return { boxes: [dates({ id, code: w.gtin ? 'G' + w.gtin : '', gtin: w.gtin, net: w.net, gross: w.gross, src: 'long barcode' })] };
     }
     if (exps.length || prods.length) return { boxes: [], dates: { exp: exps.length === 1 ? exps[0] : '', prod: prods.length === 1 ? prods[0] : '' } };
