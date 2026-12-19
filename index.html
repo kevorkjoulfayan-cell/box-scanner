@@ -362,10 +362,10 @@ function beep(ok = true) {
       o.start(t); o.stop(t + .09);
     } else {
       // buzzer: two rough low pulses (bzz-bzz)
-      for (const at of [0, .28]) {
+      for (const at of [0, .25]) {
         const o = audio.createOscillator(), g = audio.createGain();
-        o.type = 'sawtooth'; o.frequency.value = 130; g.gain.value = .22; o.connect(g); g.connect(audio.destination);
-        o.start(t + at); o.stop(t + at + .2);
+        o.type = 'square'; o.frequency.value = 340; g.gain.value = .35; o.connect(g); g.connect(audio.destination);
+        o.start(t + at); o.stop(t + at + .18);
       }
     }
   } catch {}
