@@ -449,10 +449,20 @@ async function tick() {
       if (r.length) { $('aim').classList.add('hit'); setTimeout(() => $('aim').classList.remove('hit'), 250); }
       if (fresh.length) await addBoxes(fresh, true);
       else if (!p.boxes.length && p.dates) attachDates(p.dates, true);
+      else if (!p.boxes.length && r.length) unknownLabel(r);
     } catch {}
     busy = false;
   }
   setTimeout(tick, 120);
+}
+
+// A code was read but the page doesn't know this label: show what it says (once per code)
+const told = new Map();
+function unknownLabel(r) {
+  const t = r.map(x => x.format + ': ' + x.text).join(' | ');
+  if (told.get(t) > Date.now() - 15000) return;
+  told.set(t, Date.now()); beep(false);
+  say('Code read, but this label type is new. Send Claude a screenshot of this message, or tap "Type a box". Code: ' + t.slice(0, 160), 'bad');
 }
 
 // ---------- photos (fallback) ----------
@@ -461,8 +471,8 @@ $('gal').onchange = async e => {
   let all = [], note = '', dates = null;
   for (const f of files) {
     await ready;
-    const p = Parse.boxes(await ZXingWASM.readBarcodes(f, OPTS));
-    all.push(...p.boxes); if (!p.boxes.length) { note = p.note; if (p.dates) dates = p.dates; }
+    const rr = await ZXingWASM.readBarcodes(f, OPTS), p = Parse.boxes(rr);
+    all.push(...p.boxes); if (!p.boxes.length) { note = p.note; if (p.dates) dates = p.dates; if (rr.length && !p.dates) note = 'Code read, but this label type is new. Send Claude a screenshot. Code: ' + rr.map(x => x.format + ': ' + x.text).join(' | ').slice(0, 160); }
   }
   if (all.length) await addBoxes(all); else if (dates) attachDates(dates); else say(note || 'No label found.', 'bad');
 };
