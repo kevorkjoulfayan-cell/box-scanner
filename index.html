@@ -438,11 +438,22 @@ async function addBoxes(found, fromCamera) {
       saveCut(b.code, cut);
     }
     if (b.gtin && !cuts['G' + b.gtin]) saveCut('G' + b.gtin, cut);
+    // Boxes with a box number (square code) are told apart by that number, so equal weights are normal.
+    // Labels without a box number (weight from the long barcode) are known only by product + weight.
+    const noNum = String(b.id).startsWith('W');
     const prev = findBox(b.id);
-    if (prev && prev.oid === curId) { if (!fromCamera) say(`That ${prev.b.cut} box is already in this order.`); continue; }
-    if (prev) { beep(false); if (!await ask('Box already scanned', `This ${prev.b.cut} box of ${kg(prev.b.net)} kg was already scanned for ${prev.o.client} on ${prev.o.day}. Add it here too?`)) continue; }
-    const box = { id: prev ? b.id + '~' + Date.now() : b.id, cut, net: b.net, code: b.code, at: Date.now(), dup: false, again: !!prev, exp: b.exp || '', prod: b.prod || '' };
-    if (!prev && sameWeight(box)) { beep(false); if (!await ask('Same weight twice?', `This order already has a ${cut} box of exactly ${kg(b.net)} kg. Is this really a different box?`)) continue; }
+    if (prev && prev.oid === curId) {
+      if (!noNum) { if (!fromCamera) say(`That ${prev.b.cut} box is already in this order.`); continue; }
+      beep(false);
+      if (!await ask('Same weight twice?', `This order already has a ${cut} box of exactly ${kg(b.net)} kg, and this label has no box number. Is this a different box?`)) continue;
+    } else if (prev) {
+      beep(false);
+      if (!await ask('Box already scanned', noNum
+        ? `A ${prev.b.cut} box of exactly ${kg(prev.b.net)} kg was scanned for ${prev.o.client} on ${prev.o.day}. This label has no box number. Is this a different box?`
+        : `This ${prev.b.cut} box of ${kg(prev.b.net)} kg was already scanned for ${prev.o.client} on ${prev.o.day}. Add it here too?`)) continue;
+    }
+    const box = { id: prev ? b.id + '~' + Date.now() : b.id, cut, net: b.net, code: b.code, at: Date.now(), dup: false, again: !!prev && prev.oid !== curId && !noNum, exp: b.exp || '', prod: b.prod || '' };
+    if (!prev && sameWeight(box)) { beep(false); if (!await ask('Same weight twice?', `This order already has a ${cut} box of exactly ${kg(b.net)} kg. Add this box too?`)) continue; }
     const o = orders[curId]; if (!o) break;
     (o.boxes ||= []).push(box); o.updated = Date.now();
     send({ op: 'addBox', id: curId, box }); added++; last = `${cut} ${kg(b.net)} kg`;
