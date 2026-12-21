@@ -268,7 +268,7 @@ const Parse = (() => {
     }
     if (exps.length || prods.length) return { boxes: [], dates: { exp: exps.length === 1 ? exps[0] : '', prod: prods.length === 1 ? prods[0] : '' } };
     // Other GS1 barcodes on the label (box no. (00), product (01) without weight): not an error, just nothing to add
-    if (!results.some(r => r.format === 'DataMatrix') && results.every(r => { const t = r.text.trim(); return /^\(\d/.test(t) || gs1raw(t.replace(/<GS>/g, '\x1d')); }))
+    if (!results.some(r => r.format === 'DataMatrix') && results.every(r => { const t = r.text.trim(); return /^\(\d/.test(t) || /^\d{22}$/.test(t) || gs1raw(t.replace(/<GS>/g, '\x1d')); }))
       return { boxes: [], quiet: true, note: 'That barcode has no weight. Point at the long barcode with (3103), or the square code.' };
     if (weights.length > 1) return { boxes: [], note: 'Several long barcodes but no square codes: take the photo of one label at a time.' };
     // Some Marfrig plants (e.g. SIF 2015) put only "200" + cut code in the square code; the weight is in the long barcode (3103).
