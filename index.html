@@ -170,6 +170,15 @@ dialog h2{font-size:24px;margin-bottom:6px}
   <div class="dlgrow"><input id="mankg" inputmode="decimal" placeholder="Net kg, e.g. 13.652" aria-label="Net kg"></div>
   <div class="dlgrow"><button id="mancancel" type="button">Cancel</button><button id="manok" class="primary" type="button">Add box</button></div>
 </dialog>
+<div id="dov" hidden><div class="dovbar"><button id="dovclose" type="button">Close</button><button id="dovprint" class="primary" type="button">Print</button><button id="dovwiz" type="button">Download Wizard file</button></div><div id="dovmsg"></div><iframe id="dovframe" title="Delivery order"></iframe></div>
+<style>
+#dov{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column}
+#dov[hidden]{display:none}
+.dovbar{display:flex;gap:8px;padding:10px;border-bottom:2px solid var(--ink);flex-wrap:wrap}
+.dovbar button{flex:1 1 140px;min-height:52px;font-size:17px;font-weight:700}
+#dovmsg{padding:0 12px;font-weight:600;min-height:0}
+#dovframe{flex:1;border:0;width:100%;background:#fff}
+</style>
 <dialog id="dupdlg">
   <h2 id="duph">Already scanned</h2>
   <p id="duptxt"></p>
@@ -640,14 +649,14 @@ table{width:100%;border-collapse:collapse}
 .np{margin:12px 0}.np button{font-size:18px;padding:10px 18px}
 @media print{.np{display:none}}
 </style></head><body>
-<div class="np"><button onclick="print()">Print</button>${wiz ? ` <button id="wz" style="margin-left:10px">Download Wizard file</button> <span id="wzm"></span>` : ''}</div>
 ${pages.map((pc, i) => page(pc, i === pages.length - 1)).join('')}
-${wiz ? `<script>const W=${JSON.stringify({ t: wiz.text, n: wiz.name, m: wiz.miss }).replace(/</g, '\\u003c')};document.getElementById('wz').onclick=()=>{const u=URL.createObjectURL(new Blob([W.t],{type:'text/csv'}));const a=document.createElement('a');a.href=u;a.download=W.n;document.body.append(a);a.click();a.remove();document.getElementById('wzm').textContent='Saved to Downloads: '+W.n+(W.m.length?' (left out, no Wizard code: '+W.m.join(', ')+')':'');};<\/script>` : '<script>setTimeout(()=>print(),400)<\/script>'}
 </body></html>`;
-  const w = window.open('', '_blank');
-  if (!w) { say('The browser blocked the new window. Allow pop-ups for this site and try again.', 'bad'); return; }
-  w.document.open(); w.document.write(html); w.document.close();
+  $('dovframe').srcdoc = html; $('dovwiz').hidden = !wiz; $('dovmsg').textContent = '';
+  $('dov').hidden = false;
 }
+$('dovclose').onclick = () => { $('dov').hidden = true; $('dovframe').srcdoc = ''; };
+$('dovprint').onclick = () => { try { $('dovframe').contentWindow.focus(); $('dovframe').contentWindow.print(); } catch { say('Printing did not start. Try again.', 'bad'); } };
+$('dovwiz').onclick = () => { $('wizbtn').onclick(); $('dovmsg').textContent = 'Wizard file saved to Downloads.'; };
 $('dnbtn').onclick = () => openDO(false);
 
 // one click: open the delivery order (print / save as PDF) and download the Wizard import file
