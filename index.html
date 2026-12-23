@@ -121,8 +121,9 @@ header h1{font-size:28px}
     <button id="copytot" type="button">Copy totals per cut</button>
     <button id="copyw" type="button">Copy every box weight</button>
     <button id="xlsone" type="button">Download Excel (this order)</button>
-    <button id="wizbtn" type="button">File for Wizard</button>
-    <button id="dnbtn" type="button">Print delivery order</button>
+    <button id="wizdn" type="button">Wizard file + delivery order</button>
+    <button id="wizbtn" type="button" hidden>File for Wizard</button>
+    <button id="dnbtn" type="button" hidden>Print delivery order</button>
   </div>
   <form class="done" id="donef">
     <input id="inv" placeholder="Invoice no. (optional)" autocomplete="off">
@@ -646,6 +647,9 @@ ${pages.map((pc, i) => page(pc, i === pages.length - 1)).join('')}
   if (!w) { say('The browser blocked the new window. Allow pop-ups for this site and try again.', 'bad'); return; }
   w.document.open(); w.document.write(html); w.document.close();
 };
+
+// one click: open the delivery order (print / save as PDF) and download the Wizard import file
+$('wizdn').onclick = () => { $('dnbtn').onclick(); $('wizbtn').onclick(); };
 
 // ---------- Excel ----------
 let XL = null;
