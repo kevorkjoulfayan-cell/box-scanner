@@ -61,23 +61,6 @@ header h1{font-size:28px}
 #aim.hit{border-color:#3ddc84}
 #flash{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#16a34add;color:#fff;opacity:0;pointer-events:none;transition:opacity .5s;text-align:center}
 #flash.on{opacity:1;transition:none}
-#scanbar{display:none}
-body.scanning{overflow:hidden}
-body.scanning #camwrap{position:fixed;left:0;right:0;top:0;height:60vh;height:60dvh;aspect-ratio:auto;border-radius:0;z-index:40}
-body.scanning #scanbar{display:flex;flex-direction:column;gap:10px;position:fixed;left:0;right:0;bottom:0;height:40vh;height:40dvh;padding:12px 14px calc(12px + env(safe-area-inset-bottom));background:var(--bg);z-index:41;border-top:3px solid var(--ink)}
-.sbtop{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
-#sbname{font-family:Archivo,system-ui,sans-serif;font-weight:800;font-size:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#sblast{font-size:16px}
-.sbcount{text-align:right;line-height:1}
-.sbcount b{display:block;font-family:Archivo,system-ui,sans-serif;font-weight:800;font-size:56px}
-.sbcount span{font-size:16px;font-weight:600}
-#sbmsg{min-height:1.4em;font-size:16px;font-weight:600}
-#sbmsg.bad{color:var(--red)}
-.sbbtns{margin-top:auto;display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:8px}
-.sbbtns button{min-height:68px;font-size:19px;font-weight:700;border-radius:14px}
-dialog{margin:auto auto calc(12px + env(safe-area-inset-bottom))}
-dialog button{min-height:64px;font-size:19px;font-weight:700}
-.chips button{min-height:58px}
 #flash b{font-size:88px;line-height:1;font-weight:800}
 #flash span{font-size:22px;font-weight:700;margin-top:8px}
 #camhint{position:absolute;left:0;right:0;bottom:8px;text-align:center;color:#fff;font-size:14px;text-shadow:0 1px 3px #000}
@@ -104,11 +87,6 @@ dialog button{min-height:64px;font-size:19px;font-weight:700}
       <div class="tot"><div class="big" id="curkg">0.000</div><div class="mute" id="curboxes">0 boxes</div></div>
     </div>
     <div id="camwrap" hidden><video id="video" playsinline muted></video><div id="aim"></div><div id="flash"><b id="flashn"></b><span id="flasht"></span></div><div id="camhint">Point at the square code on the label</div></div>
-    <div id="scanbar">
-      <div class="sbtop"><div><div id="sbname"></div><div id="sblast" class="mute">Point at a label</div></div><div class="sbcount"><b id="sbn">0</b><span id="sbkg">0.000 kg</span></div></div>
-      <div id="sbmsg"></div>
-      <div class="sbbtns"><button id="sbundo" type="button">Undo last</button><button id="sblight" type="button">Light</button><button id="sbstop" class="primary" type="button">Done scanning</button></div>
-    </div>
     <button class="shot" id="camstart" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V5h3M17 5h3v2M20 17v2h-3M7 19H4v-2M8 9v6M11 9v6M14 9v6M17 9v6"/></svg>
       <span>Start scanning</span></button>
@@ -377,8 +355,7 @@ const OPTS = { formats: ['DataMatrix', 'Code128'], tryHarder: true, maxNumberOfS
 
 // ---------- messages and sound ----------
 let msgT, audio;
-function say(t, kind) { const sb = $('sbmsg'); if (sb) { sb.textContent = t; sb.className = kind || ''; }
-  const m = $('msg'); m.textContent = t; m.className = 'show ' + (kind || ''); clearTimeout(msgT); if (kind !== 'bad') msgT = setTimeout(() => m.className = '', 5000); }
+function say(t, kind) { const m = $('msg'); m.textContent = t; m.className = 'show ' + (kind || ''); clearTimeout(msgT); if (kind !== 'bad') msgT = setTimeout(() => m.className = '', 5000); }
 function beep(ok = true) {
   try {
     audio ||= new (window.AudioContext || window.webkitAudioContext)();
@@ -505,28 +482,9 @@ $('camstart').onclick = async () => {
   const v = $('video'); v.srcObject = stream; await v.play().catch(() => {});
   $('camwrap').hidden = false; $('camstart').hidden = true; $('camstop').hidden = false;
   const tr = stream.getVideoTracks()[0]; $('torch').hidden = !(tr.getCapabilities?.().torch);
-  seen.clear(); running = true; document.body.classList.add('scanning'); updBar(); wakeOn(); tick();
+  seen.clear(); running = true; tick();
 };
-// ---------- one-hand scan mode: big camera on top, big buttons at the bottom, screen kept on ----------
-let wake = null;
-async function wakeOn() { try { wake = await navigator.wakeLock?.request('screen'); } catch {} }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) wakeOn(); });
-function updBar() {
-  const o = orders[curId]; if (!o) return; const k = counted(o);
-  $('sbname').textContent = o.client; $('sbn').textContent = k.length;
-  $('sbkg').textContent = kg(k.reduce((s, b) => s + b.net, 0)) + ' kg';
-  const l = k[k.length - 1]; $('sblast').textContent = l ? `Last: ${l.cut} ${kg(l.net)} kg` : 'Point at a label';
-}
-$('sbstop').onclick = () => { stopCam(); render(); };
-$('sblight').onclick = () => $('torch').onclick();
-$('sbundo').onclick = async () => {
-  const o = orders[curId]; if (!o?.boxes?.length) return;
-  const b = o.boxes.reduce((a, x) => (x.at > a.at ? x : a));
-  if (!await ask('Remove the last box?', `${b.cut} ${kg(b.net)} kg`)) return;
-  const j = o.boxes.indexOf(b); o.boxes.splice(j, 1); send({ op: 'removeBox', id: curId, boxId: b.id }); cache(); render();
-  say(`Removed ${b.cut} ${kg(b.net)} kg`, 'good');
-};
-function stopCam() { document.body.classList.remove('scanning'); try { wake?.release(); } catch {} wake = null; running = false; stream?.getTracks().forEach(t => t.stop()); stream = null; $('camwrap').hidden = true; $('camstart').hidden = false; $('camstop').hidden = true; $('torch').hidden = true; }
+function stopCam() { running = false; stream?.getTracks().forEach(t => t.stop()); stream = null; $('camwrap').hidden = true; $('camstart').hidden = false; $('camstop').hidden = true; $('torch').hidden = true; }
 $('camstop').onclick = stopCam;
 let torchOn = false;
 $('torch').onclick = async () => { try { torchOn = !torchOn; await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: torchOn }] }); } catch {} };
@@ -598,7 +556,6 @@ $('orderbar').onsubmit = e => {
   const id = today() + '-' + Date.now().toString(36);
   orders[id] = { client: c, day: today(), created: Date.now(), updated: Date.now(), status: 'open', invoice: '', boxes: [] };
   curId = id; seen.clear(); saveHead(id); cache(); $('client').value = ''; render();
-  if (!running) $('camstart').onclick();
 };
 $('olist').onclick = e => { const id = e.target.closest('button')?.dataset.id; if (id) { curId = id; seen.clear(); render(); scrollTo({ top: 0 }); } };
 $('lines').onclick = async e => {
@@ -679,7 +636,6 @@ $('xlsall').onclick = e => exportXlsx(Object.keys(orders), `Box scans to ${today
 function render() {
   const o = orders[curId];
   $('cur').hidden = $('detail').hidden = !o;
-  if (o && running) updBar();
   if (o) {
     const k = counted(o);
     $('curname').textContent = o.client;
