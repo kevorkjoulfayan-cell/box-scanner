@@ -589,8 +589,9 @@ $('copytot').onclick = e => copy(groups(orders[curId]).map(([c, l]) => { const k
 $('copyw').onclick = e => copy(groups(orders[curId]).map(([c, l]) => c + '\n' + l.filter(b => !b.dup).map(b => kg(b.net)).join('\n')).join('\n\n'), e.target);
 
 // ---------- delivery order: same layout as the printed Ohanness pad (one column per cut, box weights down) ----------
-$('dnbtn').onclick = () => {
+function openDO(withWizard) {
   const o = orders[curId]; if (!o) return;
+  const wz0 = withWizard ? wizardCsv(o) : null, wiz = wz0 && wz0.rows ? wz0 : null;
   const cuts = groups(o).map(([c, l]) => [c, l.filter(b => !b.dup)]).filter(([, l]) => l.length);
   if (!cuts.length) { say('No boxes in this order.', 'bad'); return; }
   const sum = l => kg(l.reduce((s, b) => s + b.net, 0));
@@ -639,17 +640,18 @@ table{width:100%;border-collapse:collapse}
 .np{margin:12px 0}.np button{font-size:18px;padding:10px 18px}
 @media print{.np{display:none}}
 </style></head><body>
-<div class="np"><button onclick="print()">Print</button></div>
+<div class="np"><button onclick="print()">Print</button>${wiz ? ` <button id="wz" style="margin-left:10px">Download Wizard file</button> <span id="wzm"></span>` : ''}</div>
 ${pages.map((pc, i) => page(pc, i === pages.length - 1)).join('')}
-<script>setTimeout(()=>print(),400)<\/script>
+${wiz ? `<script>const W=${JSON.stringify({ t: wiz.text, n: wiz.name, m: wiz.miss }).replace(/</g, '\\u003c')};document.getElementById('wz').onclick=()=>{const u=URL.createObjectURL(new Blob([W.t],{type:'text/csv'}));const a=document.createElement('a');a.href=u;a.download=W.n;document.body.append(a);a.click();a.remove();document.getElementById('wzm').textContent='Saved to Downloads: '+W.n+(W.m.length?' (left out, no Wizard code: '+W.m.join(', ')+')':'');};<\/script>` : '<script>setTimeout(()=>print(),400)<\/script>'}
 </body></html>`;
   const w = window.open('', '_blank');
   if (!w) { say('The browser blocked the new window. Allow pop-ups for this site and try again.', 'bad'); return; }
   w.document.open(); w.document.write(html); w.document.close();
-};
+}
+$('dnbtn').onclick = () => openDO(false);
 
 // one click: open the delivery order (print / save as PDF) and download the Wizard import file
-$('wizdn').onclick = () => { $('dnbtn').onclick(); $('wizbtn').onclick(); };
+$('wizdn').onclick = () => openDO(true);
 
 // ---------- Excel ----------
 let XL = null;
@@ -679,8 +681,7 @@ $('xlsone').onclick = e => { const o = orders[curId]; if (o) exportXlsx([curId],
 // ---------- Wizard import file (Functions > Import Sales from File) ----------
 const WIZ = {'Knuckle':'100','Topside':'101','Heart of Rump':'102','Striploin':'103','Tenderloin':'104','Cuberoll':'105','Flat':'106','Eyeround':'107','Heel':'108','Neck':'109','Shoulder':'110','Chuck':'111','Chuck-Tender':'112','Brisket':'113','Baby Top':'114','Flank':'116','Chain of Rump':'117','Picanha':'119','Mixed':'120'};
 const wizCode = c => WIZ[c] || WIZ[Object.keys(WIZ).find(k => k.toLowerCase() === String(c).trim().toLowerCase())];
-$('wizbtn').onclick = () => {
-  const o = orders[curId]; if (!o) return;
+function wizardCsv(o) {
   const head = 'product,supplier_code,barcode,color,size,cupsize,sn,unit,selling_price,qty,disc_pc,length,width,height,description';
   const rows = [], miss = [];
   for (const [c, l] of groups(o)) {
@@ -689,9 +690,14 @@ $('wizbtn').onclick = () => {
     const q = (Math.round(k.reduce((s, b) => s + b.net, 0) * 1000) / 1000).toFixed(3);
     rows.push([code, '', '', '', '', '', '', 'Kg', '', q, '', '', '', '', `${k.length} ${k.length === 1 ? 'box' : 'boxes'}`].join(','));
   }
-  if (!rows.length) { say(miss.length ? 'None of these cuts has a Wizard code.' : 'No boxes in this order.', 'bad'); return; }
-  const url = URL.createObjectURL(new Blob([[head, ...rows].join('\r\n') + '\r\n'], { type: 'text/csv' }));
-  const a = document.createElement('a'); a.href = url; a.download = `wizard ${o.day} ${o.client.replace(/[^A-Za-z0-9 ._-]/g, '')}.csv`.replace(/\s+/g, ' ');
+  return { rows: rows.length, miss, text: [head, ...rows].join('\r\n') + '\r\n', name: `wizard ${o.day} ${o.client.replace(/[^A-Za-z0-9 ._-]/g, '')}.csv`.replace(/\s+/g, ' ') };
+}
+$('wizbtn').onclick = () => {
+  const o = orders[curId]; if (!o) return;
+  const { rows, miss, text, name } = wizardCsv(o);
+  if (!rows) { say(miss.length ? 'None of these cuts has a Wizard code.' : 'No boxes in this order.', 'bad'); return; }
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  const a = document.createElement('a'); a.href = url; a.download = name;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
   say(miss.length ? `Wizard file made. Left out (no Wizard code): ${miss.join(', ')}` : 'Wizard file made. In Wizard: save the invoice, then Functions > Import Sales from File.', miss.length ? 'bad' : 'good');
 };
