@@ -144,7 +144,7 @@ header h1{font-size:28px}
   <h2>Today's orders</h2>
   <ul id="olist"><li class="mute">No orders yet today.</li></ul>
   <div class="actions"><button id="xlsall" type="button">Download Excel (all orders, last 14 days)</button></div>
-  <p class="mute">Point the camera at the square code on each label: it beeps when a box is added. A box already scanned in the last 14 days is stopped. To add the best-before date, point at the middle long barcode right after. Everything saves to your Google Sheet. <a href="#" id="reset">Change Sheet link</a></p>
+  <p class="mute">Point the camera at the square code on each label: it beeps when a box is added. A box already scanned in the last 14 days is stopped. To add the best-before date, point at the middle long barcode right after. Everything saves to your Google Sheet. <a href="#" id="reset">Change Sheet link</a> · <a href="#" id="rename">Change my name</a><span id="myname"></span></p>
 </section>
 
 <style>
@@ -323,6 +323,8 @@ let orders = {}, cuts = {}, curId = null;
 
 // ---------- Google Sheet connection ----------
 let API = ls.get('bs-api') || '', KEY = ls.get('bs-key') || '';
+let ME = ls.get('bs-name') || '';
+function askName(force) { if (ME && !force) return ME; const n = (prompt('Your name (who is scanning)?', ME) || '').trim(); if (n) { ME = n; ls.set('bs-name', n); } return ME; }
 const q = new URLSearchParams(location.search);
 if (q.get('api') && q.get('key')) { API = q.get('api'); KEY = q.get('key'); ls.set('bs-api', API); ls.set('bs-key', KEY); history.replaceState(null, '', location.pathname); }
 
@@ -390,7 +392,7 @@ function beep(ok = true) {
 }
 
 // ---------- saving ----------
-function saveHead(id) { const o = orders[id]; if (o) send({ op: 'order', id, order: { day: o.day, client: o.client, status: o.status, invoice: o.invoice, created: o.created } }); }
+function saveHead(id) { const o = orders[id]; if (o) send({ op: 'order', id, order: { day: o.day, client: o.client, status: o.status, invoice: o.invoice, created: o.created, by: o.by || '' } }); }
 function cache() { ls.set('bs-cache', JSON.stringify({ orders, cuts })); }
 function saveCut(code, cut) { cuts[code] = cut; cache(); send({ op: 'cut', code, cut }); }
 function findBox(id) {
@@ -463,7 +465,7 @@ async function addBoxes(found, fromCamera) {
         ? `A ${prev.b.cut} box of exactly ${kg(prev.b.net)} kg was scanned for ${prev.o.client} on ${prev.o.day}. This label has no box number. Is this a different box?`
         : `This ${prev.b.cut} box of ${kg(prev.b.net)} kg was already scanned for ${prev.o.client} on ${prev.o.day}. Add it here too?`)) continue;
     }
-    const box = { id: prev ? b.id + '~' + Date.now() : b.id, cut, net: b.net, code: b.code, at: Date.now(), dup: false, again: !!prev && prev.oid !== curId && !noNum, exp: b.exp || '', prod: b.prod || '' };
+    const box = { id: prev ? b.id + '~' + Date.now() : b.id, cut, net: b.net, code: b.code, at: Date.now(), dup: false, again: !!prev && prev.oid !== curId && !noNum, exp: b.exp || '', prod: b.prod || '', by: ME };
     if (!prev && sameWeight(box)) { beep(false); if (!await ask('Same weight twice?', `This order already has a ${cut} box of exactly ${kg(b.net)} kg. Add this box too?`)) continue; }
     const o = orders[curId]; if (!o) break;
     (o.boxes ||= []).push(box); o.updated = Date.now();
@@ -565,7 +567,7 @@ $('orderbar').onsubmit = e => {
   e.preventDefault();
   const c = $('client').value.trim(); if (!c) { $('client').focus(); return; }
   const id = today() + '-' + Date.now().toString(36);
-  orders[id] = { client: c, day: today(), created: Date.now(), updated: Date.now(), status: 'open', invoice: '', boxes: [] };
+  orders[id] = { client: c, day: today(), created: Date.now(), updated: Date.now(), status: 'open', invoice: '', by: askName(), boxes: [] };
   curId = id; seen.clear(); saveHead(id); cache(); $('client').value = ''; render();
 };
 $('olist').onclick = e => { const id = e.target.closest('button')?.dataset.id; if (id) { curId = id; seen.clear(); render(); scrollTo({ top: 0 }); } };
@@ -670,10 +672,10 @@ async function exportXlsx(ids, name, btn) {
   try {
     const X = await loadXLSX();
     const list = ids.map(id => orders[id]).filter(Boolean).sort((a, b) => a.created - b.created);
-    const boxes = [['Date', 'Client', 'Status', 'Invoice', 'Cut', 'Net kg', 'Best before', 'Production', 'Box no.', 'Scanned at', 'Note']];
+    const boxes = [['Date', 'Client', 'Status', 'Invoice', 'Cut', 'Net kg', 'Best before', 'Production', 'Box no.', 'Scanned at', 'Note', 'Scanned by']];
     const tots = [['Date', 'Client', 'Invoice', 'Cut', 'Boxes', 'Net kg']];
     for (const o of list) {
-      for (const b of o.boxes || []) { const t = new Date(b.at); boxes.push([o.day, o.client, o.status, o.invoice || '', b.cut, b.net, fmtD(b.exp), fmtD(b.prod), b.typed ? '' : String(b.id).replace(/~.*/, ''), pad(t.getHours()) + ':' + pad(t.getMinutes()), b.dup ? 'scanned twice, not counted' : b.again ? 'also in another order' : b.typed ? 'typed by hand' : '']); }
+      for (const b of o.boxes || []) { const t = new Date(b.at); boxes.push([o.day, o.client, o.status, o.invoice || '', b.cut, b.net, fmtD(b.exp), fmtD(b.prod), b.typed ? '' : String(b.id).replace(/~.*/, ''), pad(t.getHours()) + ':' + pad(t.getMinutes()), b.dup ? 'scanned twice, not counted' : b.again ? 'also in another order' : b.typed ? 'typed by hand' : '', b.by || o.by || '']); }
       for (const [c, l] of groups(o)) { const k = l.filter(b => !b.dup); tots.push([o.day, o.client, o.invoice || '', c, k.length, Math.round(k.reduce((s, b) => s + b.net, 0) * 1000) / 1000]); }
     }
     const wb = X.utils.book_new(), w1 = X.utils.aoa_to_sheet(tots), w2 = X.utils.aoa_to_sheet(boxes);
@@ -714,12 +716,13 @@ $('xlsall').onclick = e => exportXlsx(Object.keys(orders), `Box scans to ${today
 
 // ---------- screen ----------
 function render() {
+  if ($('myname')) $('myname').textContent = ME ? ' (' + ME + ')' : '';
   const o = orders[curId];
   $('cur').hidden = $('detail').hidden = !o;
   if (o) {
     const k = counted(o);
     $('curname').textContent = o.client;
-    $('curday').textContent = o.day + (o.status === 'done' ? ' · done' + (o.invoice ? ' · ' + o.invoice : '') : '');
+    $('curday').textContent = o.day + (o.by ? ' · by ' + o.by : '') + (o.status === 'done' ? ' · done' + (o.invoice ? ' · ' + o.invoice : '') : '');
     $('curkg').textContent = kg(k.reduce((s, b) => s + b.net, 0)) + ' kg';
     $('curboxes').textContent = k.length + (k.length === 1 ? ' box' : ' boxes');
     $('lines').innerHTML = groups(o).map(([c, l]) => {
@@ -731,7 +734,7 @@ function render() {
     document.querySelector('#donef .primary').textContent = (o.boxes || []).length ? 'Order done' : 'Remove empty order';
   }
   const list = Object.entries(orders).filter(([, x]) => x.day === today()).sort((a, b) => b[1].created - a[1].created);
-  $('olist').innerHTML = list.length ? list.map(([id, x]) => { const k = counted(x); return `<li class="${esc(x.status)}"><button type="button" data-id="${esc(id)}"><span><b>${esc(x.client)}</b><br><span class="st">${x.status === 'open' ? 'Open' : 'Done' + (x.invoice ? ' · ' + esc(x.invoice) : '')}</span></span><span class="r">${kg(k.reduce((s, b) => s + b.net, 0))} kg<br><span class="st">${k.length} ${k.length === 1 ? 'box' : 'boxes'}</span></span></button></li>`; }).join('') : '<li class="mute">No orders yet today.</li>';
+  $('olist').innerHTML = list.length ? list.map(([id, x]) => { const k = counted(x); return `<li class="${esc(x.status)}"><button type="button" data-id="${esc(id)}"><span><b>${esc(x.client)}</b><br><span class="st">${x.status === 'open' ? 'Open' : 'Done' + (x.invoice ? ' · ' + esc(x.invoice) : '')}${x.by ? ' · by ' + esc(x.by) : ''}</span></span><span class="r">${kg(k.reduce((s, b) => s + b.net, 0))} kg<br><span class="st">${k.length} ${k.length === 1 ? 'box' : 'boxes'}</span></span></button></li>`; }).join('') : '<li class="mute">No orders yet today.</li>';
   $('clients').innerHTML = [...new Set(Object.values(orders).map(x => x.client))].map(c => `<option value="${esc(c)}">`).join('');
 }
 
@@ -745,6 +748,7 @@ $('setupf').onsubmit = async e => {
   if (r === 'ok') { ls.set('bs-api', API); ls.set('bs-key', KEY); showApp(true); net(); setInterval(() => load(), 15000); }
   else $('setupmsg').textContent = r === 'key' ? 'The link works but the key is wrong.' : 'Could not reach that link. Check it is the web app link ending in /exec.';
 };
+$('rename').onclick = e => { e.preventDefault(); askName(true); $('myname').textContent = ME ? ' (' + ME + ')' : ''; };
 $('reset').onclick = e => { e.preventDefault(); $('apiurl').value = API; $('apikey').value = KEY; showApp(false); };
 
 try { const c = JSON.parse(ls.get('bs-cache') || 'null'); if (c) { orders = c.orders || {}; cuts = c.cuts || {}; } } catch {}
