@@ -122,6 +122,7 @@ header h1{font-size:28px}
     <button id="copyw" type="button">Copy every box weight</button>
     <button id="xlsone" type="button">Download Excel (this order)</button>
     <button id="wizbtn" type="button">File for Wizard</button>
+    <button id="dnbtn" type="button">Print delivery order</button>
   </div>
   <form class="done" id="donef">
     <input id="inv" placeholder="Invoice no. (optional)" autocomplete="off">
@@ -585,6 +586,66 @@ async function copy(t, btn) {
 }
 $('copytot').onclick = e => copy(groups(orders[curId]).map(([c, l]) => { const k = l.filter(b => !b.dup); return `${c}\t${k.length} boxes\t${kg(k.reduce((s, b) => s + b.net, 0))}`; }).join('\n'), e.target);
 $('copyw').onclick = e => copy(groups(orders[curId]).map(([c, l]) => c + '\n' + l.filter(b => !b.dup).map(b => kg(b.net)).join('\n')).join('\n\n'), e.target);
+
+// ---------- delivery order: same layout as the printed Ohanness pad (one column per cut, box weights down) ----------
+$('dnbtn').onclick = () => {
+  const o = orders[curId]; if (!o) return;
+  const cuts = groups(o).map(([c, l]) => [c, l.filter(b => !b.dup)]).filter(([, l]) => l.length);
+  if (!cuts.length) { say('No boxes in this order.', 'bad'); return; }
+  const sum = l => kg(l.reduce((s, b) => s + b.net, 0));
+  // 10 boxes per column like the pad; a cut with more boxes continues in the next column(s)
+  const PER = 6, ROWS = 10, colsAll = [];
+  for (const [c, l] of cuts) for (let i = 0; i < l.length; i += ROWS) colsAll.push([c + (i ? ' (cont.)' : ''), l.slice(i, i + ROWS)]);
+  const pages = [];
+  for (let i = 0; i < colsAll.length; i += PER) pages.push(colsAll.slice(i, i + PER));
+  const all = cuts.flatMap(([, l]) => l);
+  const page = (pc, last) => {
+    const cols = [...pc]; while (cols.length < PER) cols.push(['', []]);
+    const rows = ROWS;
+    let r = `<tr class="hd"><th>Item</th>${cols.map(([c]) => `<td class="it">${esc(c)}</td>`).join('')}</tr>`;
+    r += `<tr class="hd pr"><th>Price</th>${cols.map(() => '<td></td>').join('')}</tr>`;
+    for (let k = 0; k < rows; k++) r += `<tr><th>${k + 1}</th>${cols.map(([, l]) => `<td>${l[k] ? kg(l[k].net) : ''}</td>`).join('')}</tr>`;
+    r += `<tr class="tot"><th>Total</th>${cols.map(([c, l]) => `<td>${c ? `${sum(l)}<small>${l.length} ${l.length === 1 ? 'box' : 'boxes'}</small>` : ''}</td>`).join('')}</tr>`;
+    return `<div class="pg">
+<div class="top"><div class="adr">Bourj Hammoud - Polycarbos Street<br>Beirut - Lebanon<br>Tel: 961 1 247766<br>Mob: 961 3 896602 - 961 3 848196</div><div class="logo">OHANNESS</div></div>
+<div class="title"><b>Delivery Order</b><span>&#8470; ${esc(o.invoice || '')}</span></div>
+<table class="cl"><tr><th>Client&rsquo;s Name:</th><td>${esc(o.client)}</td></tr><tr><th>Date:</th><td>${esc(fmtD(o.day))}</td></tr></table>
+<table class="g">${r}</table>
+${last ? `<table class="sum">${cuts.map(([c, l]) => `<tr><td>${esc(c)}</td><td>${l.length} ${l.length === 1 ? 'box' : 'boxes'}</td><td>${sum(l)} kg</td></tr>`).join('')}<tr class="gt"><td>Total</td><td>${all.length} ${all.length === 1 ? 'box' : 'boxes'}</td><td>${sum(all)} kg</td></tr></table>` : ''}
+<div class="sig"><div>Management</div><div>Driver</div><div>Customer Signature</div></div></div>`;
+  };
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Delivery order ${esc(o.client)} ${esc(fmtD(o.day))}</title><style>
+@page{size:A4;margin:10mm}
+body{font-family:Arial,Helvetica,sans-serif;color:#000;margin:0}
+.pg{break-after:page}.pg:last-child{break-after:auto}
+.top{display:flex;justify-content:space-between;align-items:center}
+.adr{font-weight:700;font-size:13px;line-height:1.35}
+.logo{font-weight:900;font-size:40px;letter-spacing:1px}
+.title{display:flex;justify-content:center;gap:40px;align-items:baseline;margin:10px 0 8px}
+.title b{font-size:20px}.title span{font-size:20px;color:#c00;font-family:'Times New Roman',serif;min-width:120px}
+table{width:100%;border-collapse:collapse}
+.cl{border:2px solid #000;margin-bottom:8px}.cl th{width:23%;text-align:left;font-size:15px;padding:8px;border:1px solid #000}.cl td{border:1px solid #000;font-size:15px;font-weight:700;padding:8px}
+.g{border:2px solid #000;table-layout:fixed}
+.g th{width:7%;text-align:left;font-weight:400;font-size:13px;padding:3px 4px;border-right:1px solid #000;border-bottom:1px dotted #000}
+.g td{border-right:1px solid #000;border-bottom:1px dotted #000;text-align:center;font-size:14px;padding:3px 2px;height:19px;font-variant-numeric:tabular-nums}
+.g tr.pr th,.g tr.pr td{border-bottom:1px solid #000}
+.g .it{font-weight:700;font-size:13px}
+.g tr.tot th{font-weight:700;font-size:14px}
+.g tr.tot th,.g tr.tot td{border-top:2px solid #000;border-bottom:0;height:34px;font-weight:700}
+.g tr.tot small{display:block;font-weight:400;font-size:11px}
+.sum{width:auto;margin:8px 0 0 auto;font-size:14px}.sum td{padding:2px 10px;text-align:right}.sum td:first-child{text-align:left}.sum .gt td{font-weight:700;border-top:2px solid #000;font-size:15px}
+.sig{display:flex;justify-content:space-between;margin-top:26px;font-size:15px}.sig div{width:28%;text-align:center;padding-bottom:28px;border-bottom:1px solid #000}
+.np{margin:12px 0}.np button{font-size:18px;padding:10px 18px}
+@media print{.np{display:none}}
+</style></head><body>
+<div class="np"><button onclick="print()">Print</button></div>
+${pages.map((pc, i) => page(pc, i === pages.length - 1)).join('')}
+<script>setTimeout(()=>print(),400)<\/script>
+</body></html>`;
+  const w = window.open('', '_blank');
+  if (!w) { say('The browser blocked the new window. Allow pop-ups for this site and try again.', 'bad'); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+};
 
 // ---------- Excel ----------
 let XL = null;
