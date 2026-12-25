@@ -139,11 +139,15 @@ header h1{font-size:28px}
 #orders .st{font-size:13px;color:var(--mute)}
 #orders .open .st{color:var(--red);font-weight:600}
 #orders .r{text-align:right;font-variant-numeric:tabular-nums}
+#pastf{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 8px}#pastf input{flex:1 1 140px;min-width:0}#pastf button{flex:0 0 auto}
 </style>
 <section class="wrap" id="orders" hidden>
   <h2>Today's orders</h2>
   <ul id="olist"><li class="mute">No orders yet today.</li></ul>
   <div class="actions"><button id="xlsall" type="button">Download Excel (all orders, last 14 days)</button></div>
+  <h2>Past orders</h2>
+  <form id="pastf"><input id="pastq" placeholder="Client name" autocomplete="off" list="clients"><input id="pastd" type="date"><button type="submit">Search</button></form>
+  <ul id="plist"><li class="mute">Type a client name, pick a date, or both, then press Search.</li></ul>
   <p class="mute">Point the camera at the square code on each label: it beeps when a box is added. A box already scanned in the last 14 days is stopped. To add the best-before date, point at the middle long barcode right after. Everything saves to your Google Sheet. <a href="#" id="reset">Change Sheet link</a> · <a href="#" id="rename">Change my name</a><span id="myname"></span></p>
 </section>
 
@@ -344,6 +348,7 @@ async function pump() {
 try { queue.push(...JSON.parse(ls.get('bs-queue') || '[]')); } catch {}
 function net() { $('net').textContent = !API ? 'Not connected' : queue.length ? `Saving… (${queue.length})` : 'Saved to Google Sheet'; }
 
+let past = {};
 async function load(first) {
   if (queue.length || sending) return; // don't overwrite scans that are still being saved
   try {
@@ -353,6 +358,7 @@ async function load(first) {
     if (j.error) { if (first) return 'key'; return; }
     if (queue.length || sending) return;
     orders = j.orders || {}; cuts = j.cuts || {};
+    for (const [id, o] of Object.entries(past)) if (!orders[id]) orders[id] = o;
     for (const o of Object.values(orders)) { o.day = normD(o.day); for (const b of o.boxes || []) { b.exp = normD(b.exp); b.prod = normD(b.prod); } } ls.set('bs-cache', JSON.stringify({ orders, cuts }));
     render(); net();
     return 'ok';
@@ -570,6 +576,24 @@ $('orderbar').onsubmit = e => {
   orders[id] = { client: c, day: today(), created: Date.now(), updated: Date.now(), status: 'open', invoice: '', by: askName(), boxes: [] };
   curId = id; seen.clear(); saveHead(id); cache(); $('client').value = ''; render();
 };
+function oItem(id, x, day) { const k = counted(x); return `<li class="${esc(x.status)}"><button type="button" data-id="${esc(id)}"><span><b>${esc(x.client)}</b><br><span class="st">${day ? esc(fmtD(x.day)) + ' · ' : ''}${x.status === 'open' ? 'Open' : 'Done' + (x.invoice ? ' · ' + esc(x.invoice) : '')}${x.by ? ' · by ' + esc(x.by) : ''}</span></span><span class="r">${kg(k.reduce((s, b) => s + b.net, 0))} kg<br><span class="st">${k.length} ${k.length === 1 ? 'box' : 'boxes'}</span></span></button></li>`; }
+$('pastf').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('pastq').value.trim().toLowerCase(), d = $('pastd').value, L = $('plist');
+  if (!q && !d) { L.innerHTML = '<li class="mute">Type a client name or pick a date first.</li>'; return; }
+  if (!API) return;
+  L.innerHTML = '<li class="mute">Searching…</li>';
+  try {
+    const j = await fetch(`${API}?key=${encodeURIComponent(KEY)}&since=${encodeURIComponent(d || '')}`).then(r => r.json());
+    if (j.error) throw 0;
+    const hits = Object.entries(j.orders || {}).map(([id, o]) => { o.day = normD(o.day); for (const b of o.boxes || []) { b.exp = normD(b.exp); b.prod = normD(b.prod); } return [id, o]; })
+      .filter(([, o]) => (!d || o.day === d) && (!q || String(o.client).toLowerCase().includes(q)))
+      .sort((a, b) => b[1].created - a[1].created);
+    for (const [id, o] of hits) { past[id] = o; if (!orders[id]) orders[id] = o; }
+    L.innerHTML = hits.length ? hits.slice(0, 100).map(([id]) => oItem(id, orders[id], true)).join('') + (hits.length > 100 ? `<li class="mute">Showing the newest 100 of ${hits.length}. Pick a date to narrow it down.</li>` : '') : '<li class="mute">No orders found.</li>';
+  } catch { L.innerHTML = '<li class="mute">Could not reach the Google Sheet. Check the internet and try again.</li>'; }
+};
+$('plist').onclick = e => { const id = e.target.closest('button')?.dataset.id; if (id && orders[id]) { curId = id; seen.clear(); render(); scrollTo({ top: 0 }); } };
 $('olist').onclick = e => { const id = e.target.closest('button')?.dataset.id; if (id) { curId = id; seen.clear(); render(); scrollTo({ top: 0 }); } };
 $('lines').onclick = async e => {
   const i = e.target.closest('button.x')?.dataset.i; if (i == null) return;
@@ -735,7 +759,7 @@ function render() {
     document.querySelector('#donef .primary').textContent = (o.boxes || []).length ? 'Order done' : 'Remove empty order';
   }
   const list = Object.entries(orders).filter(([, x]) => x.day === today()).sort((a, b) => b[1].created - a[1].created);
-  $('olist').innerHTML = list.length ? list.map(([id, x]) => { const k = counted(x); return `<li class="${esc(x.status)}"><button type="button" data-id="${esc(id)}"><span><b>${esc(x.client)}</b><br><span class="st">${x.status === 'open' ? 'Open' : 'Done' + (x.invoice ? ' · ' + esc(x.invoice) : '')}${x.by ? ' · by ' + esc(x.by) : ''}</span></span><span class="r">${kg(k.reduce((s, b) => s + b.net, 0))} kg<br><span class="st">${k.length} ${k.length === 1 ? 'box' : 'boxes'}</span></span></button></li>`; }).join('') : '<li class="mute">No orders yet today.</li>';
+  $('olist').innerHTML = list.length ? list.map(([id, x]) => oItem(id, x)).join('') : '<li class="mute">No orders yet today.</li>';
   $('clients').innerHTML = [...new Set(Object.values(orders).map(x => x.client))].map(c => `<option value="${esc(c)}">`).join('');
 }
 
