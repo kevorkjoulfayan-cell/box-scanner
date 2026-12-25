@@ -266,6 +266,7 @@ const Parse = (() => {
       if (r.format === 'DataMatrix') { const b = dm(r.text); if (b) dms.push(b); }
       else if (/^\(\d/.test(r.text)) { const x = gs1(r.text); if (x) g.push(x); }
       else if (/^\d{22}$/.test(r.text.trim())) serials.push(r.text.trim());
+      else if (/^\d{6,12}[A-Z]{1,3}$/.test(r.text.trim())) continue; // lot number barcode (e.g. Friboi 14762844GH): nothing to add
       else { const h = gs1raw(r.text.replace(/<GS>/g, '\x1d')); const x = h && gs1(h); if (x && (x.net != null || x.exp || x.prod)) g.push(x); }
     }
     // Dates (best before / production) from the long barcodes: used when the photo shows one date only
@@ -287,7 +288,7 @@ const Parse = (() => {
     }
     if (exps.length || prods.length) return { boxes: [], dates: { exp: exps.length === 1 ? exps[0] : '', prod: prods.length === 1 ? prods[0] : '' } };
     // Other GS1 barcodes on the label (box no. (00), product (01) without weight): not an error, just nothing to add
-    if (!results.some(r => r.format === 'DataMatrix') && results.every(r => { const t = r.text.trim(); return /^\(\d/.test(t) || /^\d{22}$/.test(t) || gs1raw(t.replace(/<GS>/g, '\x1d')); }))
+    if (!results.some(r => r.format === 'DataMatrix') && results.every(r => { const t = r.text.trim(); return /^\(\d/.test(t) || /^\d{22}$/.test(t) || /^\d{6,12}[A-Z]{1,3}$/.test(t) || gs1raw(t.replace(/<GS>/g, '\x1d')); }))
       return { boxes: [], quiet: true, note: 'That barcode has no weight. Point at the long barcode with (3103), or the square code.' };
     if (weights.length > 1) return { boxes: [], note: 'Several long barcodes but no square codes: take the photo of one label at a time.' };
     // Some Marfrig plants (e.g. SIF 2015) put only "200" + cut code in the square code; the weight is in the long barcode (3103).
@@ -304,7 +305,9 @@ if (typeof module !== 'undefined') module.exports = Parse;
 <script>
 {
 const $ = id => document.getElementById(id);
-const CUTS = ['Knuckle','Topside','Flat','Eyeround','Striploin','Cuberoll','Heart of Rump','Tenderloin','Heel','Neck','Shoulder','Chuck','Brisket','Chuck-Tender'];
+// Labels that are known before anyone scans them (product code -> cut)
+const KNOWN = { G97898430860556: 'Eyeround Friboi' };
+const CUTS = ['Knuckle','Topside','Flat','Eyeround','Eyeround Friboi','Striploin','Cuberoll','Heart of Rump','Tenderloin','Heel','Neck','Shoulder','Chuck','Brisket','Chuck-Tender'];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad = n => String(n).padStart(2, '0');
 const dayOf = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
@@ -449,7 +452,7 @@ async function addBoxes(found, fromCamera) {
   if (!orders[curId]) return 0;
   let added = 0, last = '';
   for (const b of found) {
-    let cut = (b.code && cuts[b.code]) || (b.gtin && cuts['G' + b.gtin]);
+    let cut = (b.code && (cuts[b.code] || KNOWN[b.code])) || (b.gtin && (cuts['G' + b.gtin] || KNOWN['G' + b.gtin]));
     if (!cut) {
       beep(true);
       cut = await askCut(`New product code ${b.code.slice(1)} · box of ${kg(b.net)} kg`);
@@ -714,8 +717,8 @@ async function exportXlsx(ids, name, btn) {
 }
 $('xlsone').onclick = e => { const o = orders[curId]; if (o) exportXlsx([curId], `${o.day} ${o.client.replace(/[^\p{L}\p{N} ._-]/gu, '')}.xlsx`, e.target); };
 // ---------- Wizard import file (Functions > Import Sales from File) ----------
-const WIZ = {'Knuckle':'100','Topside':'101','Heart of Rump':'102','Striploin':'103','Tenderloin':'104','Cuberoll':'105','Flat':'106','Eyeround':'107','Heel':'108','Neck':'109','Shoulder':'110','Chuck':'111','Chuck-Tender':'112','Brisket':'113','Baby Top':'114','Flank':'116','Chain of Rump':'117','Picanha':'119','Mixed':'120'};
-const nm = c => wizCode(c) ? c + ' Chilled GJ' : c;
+const WIZ = {'Knuckle':'100','Topside':'101','Heart of Rump':'102','Striploin':'103','Tenderloin':'104','Cuberoll':'105','Flat':'106','Eyeround':'107','Eyeround Friboi':'107','Heel':'108','Neck':'109','Shoulder':'110','Chuck':'111','Chuck-Tender':'112','Brisket':'113','Baby Top':'114','Flank':'116','Chain of Rump':'117','Picanha':'119','Mixed':'120'};
+const nm = c => !wizCode(c) ? c : / Friboi$/.test(c) ? c.replace(/ Friboi$/, ' Chilled Friboi') : c + ' Chilled GJ';
 const wizCode = c => WIZ[c] || WIZ[Object.keys(WIZ).find(k => k.toLowerCase() === String(c).trim().toLowerCase())];
 function wizardCsv(o) {
   const head = 'product,supplier_code,barcode,color,size,cupsize,sn,unit,selling_price,qty,disc_pc,length,width,height,description';
