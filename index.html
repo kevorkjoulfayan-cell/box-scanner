@@ -469,7 +469,7 @@ async function addBoxes(found, fromCamera) {
     if (!prev && sameWeight(box)) { beep(false); if (!await ask('Same weight twice?', `This order already has a ${cut} box of exactly ${kg(b.net)} kg. Add this box too?`)) continue; }
     const o = orders[curId]; if (!o) break;
     (o.boxes ||= []).push(box); o.updated = Date.now();
-    send({ op: 'addBox', id: curId, box }); added++; last = `${cut} ${kg(b.net)} kg`;
+    send({ op: 'addBox', id: curId, box }); added++; last = `${nm(cut)} ${kg(b.net)} kg`;
   }
   if (added) { cache(); render(); beep(true); const n = counted(orders[curId]).length; flashAdded(n, last); speakCount(n); say(added === 1 ? `Added ${last} (box ${n})` : `Added ${added} boxes (now ${n})`, 'good'); }
   return added;
@@ -480,7 +480,7 @@ function attachDates(d, quiet) {
   if (b.exp && quiet) return; // camera keeps seeing the same barcode
   if (d.exp) b.exp = d.exp; if (d.prod) b.prod = d.prod;
   send({ op: 'updateBox', id: curId, box: b }); cache(); render(); beep(true);
-  say(`Best before ${fmtD(b.exp)} added to ${b.cut} ${kg(b.net)} kg`, 'good');
+  say(`Best before ${fmtD(b.exp)} added to ${nm(b.cut)} ${kg(b.net)} kg`, 'good');
 }
 
 // ---------- live camera ----------
@@ -559,7 +559,7 @@ $('manok').onclick = () => {
   if (!(n > 0 && n < 60)) { $('mankg').focus(); return; }
   $('mandlg').close();
   const o = orders[curId], box = { id: 'T' + Date.now(), cut: $('mancut').value, net: n, code: '', at: Date.now(), typed: true };
-  o.boxes.push(box); send({ op: 'addBox', id: curId, box }); cache(); render(); say(`Added ${box.cut} ${kg(n)} kg (typed)`, 'good');
+  o.boxes.push(box); send({ op: 'addBox', id: curId, box }); cache(); render(); say(`Added ${nm(box.cut)} ${kg(n)} kg (typed)`, 'good');
 };
 
 // ---------- orders ----------
@@ -574,7 +574,7 @@ $('olist').onclick = e => { const id = e.target.closest('button')?.dataset.id; i
 $('lines').onclick = async e => {
   const i = e.target.closest('button.x')?.dataset.i; if (i == null) return;
   const b = orders[curId].boxes[+i];
-  if (!await ask('Remove this box?', `${b.cut} ${kg(b.net)} kg`)) return;
+  if (!await ask('Remove this box?', `${nm(b.cut)} ${kg(b.net)} kg`)) return;
   const o = orders[curId], j = o.boxes.findIndex(x => x.id === b.id && x.at === b.at);
   if (j >= 0) { o.boxes.splice(j, 1); send({ op: 'removeBox', id: curId, boxId: b.id }); cache(); }
   render();
@@ -596,14 +596,14 @@ async function copy(t, btn) {
   try { await navigator.clipboard.writeText(t); const old = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => btn.textContent = old, 1500); }
   catch { say('Copy is blocked here. Press and hold the list to select it instead.', 'bad'); }
 }
-$('copytot').onclick = e => copy(groups(orders[curId]).map(([c, l]) => { const k = l.filter(b => !b.dup); return `${c}\t${k.length} boxes\t${kg(k.reduce((s, b) => s + b.net, 0))}`; }).join('\n'), e.target);
-$('copyw').onclick = e => copy(groups(orders[curId]).map(([c, l]) => c + '\n' + l.filter(b => !b.dup).map(b => kg(b.net)).join('\n')).join('\n\n'), e.target);
+$('copytot').onclick = e => copy(groups(orders[curId]).map(([c, l]) => { const k = l.filter(b => !b.dup); return `${nm(c)}\t${k.length} boxes\t${kg(k.reduce((s, b) => s + b.net, 0))}`; }).join('\n'), e.target);
+$('copyw').onclick = e => copy(groups(orders[curId]).map(([c, l]) => nm(c) + '\n' + l.filter(b => !b.dup).map(b => kg(b.net)).join('\n')).join('\n\n'), e.target);
 
 // ---------- delivery order: same layout as the printed Ohanness pad (one column per cut, box weights down) ----------
 function openDO(withWizard) {
   const o = orders[curId]; if (!o) return;
   const wz0 = withWizard ? wizardCsv(o) : null, wiz = wz0 && wz0.rows ? wz0 : null;
-  const cuts = groups(o).map(([c, l]) => [c, l.filter(b => !b.dup)]).filter(([, l]) => l.length);
+  const cuts = groups(o).map(([c, l]) => [nm(c), l.filter(b => !b.dup)]).filter(([, l]) => l.length);
   if (!cuts.length) { say('No boxes in this order.', 'bad'); return; }
   const sum = l => kg(l.reduce((s, b) => s + b.net, 0));
   // 10 boxes per column like the pad; a cut with more boxes continues in the next column(s)
@@ -675,8 +675,8 @@ async function exportXlsx(ids, name, btn) {
     const boxes = [['Date', 'Client', 'Status', 'Invoice', 'Cut', 'Net kg', 'Best before', 'Production', 'Box no.', 'Scanned at', 'Note', 'Scanned by']];
     const tots = [['Date', 'Client', 'Invoice', 'Cut', 'Boxes', 'Net kg']];
     for (const o of list) {
-      for (const b of o.boxes || []) { const t = new Date(b.at); boxes.push([o.day, o.client, o.status, o.invoice || '', b.cut, b.net, fmtD(b.exp), fmtD(b.prod), b.typed ? '' : String(b.id).replace(/~.*/, ''), pad(t.getHours()) + ':' + pad(t.getMinutes()), b.dup ? 'scanned twice, not counted' : b.again ? 'also in another order' : b.typed ? 'typed by hand' : '', b.by || o.by || '']); }
-      for (const [c, l] of groups(o)) { const k = l.filter(b => !b.dup); tots.push([o.day, o.client, o.invoice || '', c, k.length, Math.round(k.reduce((s, b) => s + b.net, 0) * 1000) / 1000]); }
+      for (const b of o.boxes || []) { const t = new Date(b.at); boxes.push([o.day, o.client, o.status, o.invoice || '', nm(b.cut), b.net, fmtD(b.exp), fmtD(b.prod), b.typed ? '' : String(b.id).replace(/~.*/, ''), pad(t.getHours()) + ':' + pad(t.getMinutes()), b.dup ? 'scanned twice, not counted' : b.again ? 'also in another order' : b.typed ? 'typed by hand' : '', b.by || o.by || '']); }
+      for (const [c, l] of groups(o)) { const k = l.filter(b => !b.dup); tots.push([o.day, o.client, o.invoice || '', nm(c), k.length, Math.round(k.reduce((s, b) => s + b.net, 0) * 1000) / 1000]); }
     }
     const wb = X.utils.book_new(), w1 = X.utils.aoa_to_sheet(tots), w2 = X.utils.aoa_to_sheet(boxes);
     w1['!cols'] = [{ wch: 11 }, { wch: 24 }, { wch: 12 }, { wch: 16 }, { wch: 7 }, { wch: 10 }];
@@ -691,6 +691,7 @@ async function exportXlsx(ids, name, btn) {
 $('xlsone').onclick = e => { const o = orders[curId]; if (o) exportXlsx([curId], `${o.day} ${o.client.replace(/[^\p{L}\p{N} ._-]/gu, '')}.xlsx`, e.target); };
 // ---------- Wizard import file (Functions > Import Sales from File) ----------
 const WIZ = {'Knuckle':'100','Topside':'101','Heart of Rump':'102','Striploin':'103','Tenderloin':'104','Cuberoll':'105','Flat':'106','Eyeround':'107','Heel':'108','Neck':'109','Shoulder':'110','Chuck':'111','Chuck-Tender':'112','Brisket':'113','Baby Top':'114','Flank':'116','Chain of Rump':'117','Picanha':'119','Mixed':'120'};
+const nm = c => wizCode(c) ? c + ' Chilled GJ' : c;
 const wizCode = c => WIZ[c] || WIZ[Object.keys(WIZ).find(k => k.toLowerCase() === String(c).trim().toLowerCase())];
 function wizardCsv(o) {
   const head = 'product,supplier_code,barcode,color,size,cupsize,sn,unit,selling_price,qty,disc_pc,length,width,height,description';
@@ -727,7 +728,7 @@ function render() {
     $('curboxes').textContent = k.length + (k.length === 1 ? ' box' : ' boxes');
     $('lines').innerHTML = groups(o).map(([c, l]) => {
       const kk = l.filter(b => !b.dup), first = kk.map(b => b.exp).filter(Boolean).sort()[0];
-      return `<div class="cut"><b>${esc(c)}</b><span>${kk.length} · ${kg(kk.reduce((s, b) => s + b.net, 0))} kg${first ? ` · earliest BB ${esc(fmtD(first))}` : ''}</span></div><ul>` +
+      return `<div class="cut"><b>${esc(nm(c))}</b><span>${kk.length} · ${kg(kk.reduce((s, b) => s + b.net, 0))} kg${first ? ` · earliest BB ${esc(fmtD(first))}` : ''}</span></div><ul>` +
         l.map((b, j) => `<li class="${b.dup ? 'dup' : ''}"><span class="n">${j + 1}</span><span class="id">${b.typed ? 'typed by hand' : b.dup ? 'scanned twice: not counted' : b.again ? 'also in another order' : ''}${b.exp ? `${b.typed || b.dup || b.again ? ' · ' : ''}<span class="${daysLeft(b.exp) < 21 ? 'late' : ''}">Best before ${esc(fmtD(b.exp))}</span>` : ''}</span><span class="kg">${kg(b.net)}</span><button class="x" type="button" data-i="${b.i}" aria-label="Remove box">×</button></li>`).join('') + '</ul>';
     }).join('') || '<p class="mute">No boxes yet. Start scanning.</p>';
     $('inv').value = o.invoice || '';
