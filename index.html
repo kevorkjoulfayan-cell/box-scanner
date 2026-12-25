@@ -423,9 +423,9 @@ function askCut(info) {
     d.onclose = () => res(v); d.showModal();
   });
 }
-function ask(title, text) {
+function ask(title, text, [no, yes] = ["Don't add", 'Add anyway']) {
   return new Promise(res => {
-    const d = $('dupdlg'); $('duph').textContent = title; $('duptxt').textContent = text;
+    const d = $('dupdlg'); $('duph').textContent = title; $('duptxt').textContent = text; $('dupskip').textContent = no; $('dupadd').textContent = yes;
     let v = false; $('dupskip').onclick = () => { v = false; d.close(); }; $('dupadd').onclick = () => { v = true; d.close(); };
     d.onclose = () => res(v); d.showModal();
   });
@@ -598,7 +598,7 @@ $('olist').onclick = e => { const id = e.target.closest('button')?.dataset.id; i
 $('lines').onclick = async e => {
   const i = e.target.closest('button.x')?.dataset.i; if (i == null) return;
   const b = orders[curId].boxes[+i];
-  if (!await ask('Remove this box?', `${nm(b.cut)} ${kg(b.net)} kg`)) return;
+  if (!await ask('Remove this box?', `${nm(b.cut)} ${kg(b.net)} kg`, ['Keep', 'Remove'])) return;
   const o = orders[curId], j = o.boxes.findIndex(x => x.id === b.id && x.at === b.at);
   if (j >= 0) { o.boxes.splice(j, 1); send({ op: 'removeBox', id: curId, boxId: b.id }); cache(); }
   render();
@@ -770,14 +770,14 @@ $('setupf').onsubmit = async e => {
   API = $('apiurl').value.trim(); KEY = $('apikey').value.trim();
   $('setupmsg').textContent = 'Checking…';
   const r = await load(true);
-  if (r === 'ok') { ls.set('bs-api', API); ls.set('bs-key', KEY); showApp(true); net(); setInterval(() => load(), 15000); }
+  if (r === 'ok') { ls.set('bs-api', API); ls.set('bs-key', KEY); showApp(true); net(); setInterval(() => document.hidden || load(), 5000); }
   else $('setupmsg').textContent = r === 'key' ? 'The link works but the key is wrong.' : 'Could not reach that link. Check it is the web app link ending in /exec.';
 };
 $('rename').onclick = e => { e.preventDefault(); askName(true); $('myname').textContent = ME ? ' (' + ME + ')' : ''; };
 $('reset').onclick = e => { e.preventDefault(); $('apiurl').value = API; $('apikey').value = KEY; showApp(false); };
 
 try { const c = JSON.parse(ls.get('bs-cache') || 'null'); if (c) { orders = c.orders || {}; cuts = c.cuts || {}; } } catch {}
-if (API && KEY) { showApp(true); render(); net(); load(); pump(); setInterval(() => load(), 15000); }
+if (API && KEY) { showApp(true); render(); net(); load(); pump(); setInterval(() => document.hidden || load(), 5000); }
 else showApp(false);
 }
 </script>
