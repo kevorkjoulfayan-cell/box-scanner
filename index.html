@@ -551,7 +551,7 @@ $('gal').onchange = async e => {
   let all = [], note = '', dates = null;
   for (const f of files) {
     await ready;
-    const rr = await ZXingWASM.readBarcodes(f, OPTS), p = Parse.boxes(rr);
+    const rr = await ZXingWASM.readBarcodes(f, { ...OPTS, maxNumberOfSymbols: 40 }), p = Parse.boxes(rr);
     all.push(...p.boxes); if (!p.boxes.length) { note = p.note; if (p.dates) dates = p.dates; if (rr.length && !p.dates && !p.hint && !p.quiet) note = 'Code read, but this label type is new. Send Claude a screenshot. Code: ' + rr.map(x => x.format + ': ' + x.text).join(' | ').slice(0, 160); }
   }
   if (all.length) await addBoxes(all); else if (dates) attachDates(dates); else say(note || 'No label found.', 'bad');
