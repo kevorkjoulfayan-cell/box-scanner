@@ -256,6 +256,16 @@ const Parse = (() => {
     }
     return out || null;
   }
+  // Minerva (square code or long barcode, digits only):
+  // 28 00001 | 12 | 10822132 (box no.) | 97955 (product) | 01 | 02136 (net, 2 decimals) | 20102026 (production) | 0960 | 01150 (tare)
+  function mn(text) {
+    const d = String(text).replace(/^\][A-Za-z]\d/, '').replace(/[^0-9]/g, '');
+    const m = /^28\d{5}\d{2}(\d{8})(\d{5})\d{2}(\d{5})(\d{2})(\d{2})(\d{4})\d{4}(\d{5})/.exec(d);
+    if (!m) return null;
+    const net = +m[3] / 100, dd = +m[4], mm = +m[5];
+    if (!(net > 1 && net < 60 && dd >= 1 && dd <= 31 && mm >= 1 && mm <= 12)) return null;
+    return { id: 'MN' + m[1], code: 'MN' + m[2], net, prod: m[6] + '-' + m[5] + '-' + m[4], src: 'Minerva code' };
+  }
   // Beauvallet long barcodes break the GS1 rules: 13- or 14-digit product code and 5-digit weights,
   // e.g. 01 7901018801586 3103 25828 3303 26685 30 1  ->  net 25.828 kg, gross 26.685 kg
   function bv(text) {
@@ -273,7 +283,7 @@ const Parse = (() => {
   // One code typed in by a handheld scanner.
   function scanned(text) {
     const t = text.trim();
-    const v = bv(t); if (v) return { boxes: [v] };
+    const v = mn(t) || bv(t); if (v) return { boxes: [v] };
     const d = dm(t.replace(/^\][A-Za-z]\d/, ''));
     if (d) return { boxes: [d] };
     const h = /^\(\d/.test(t) ? t : gs1raw(t);
@@ -287,7 +297,7 @@ const Parse = (() => {
   function boxes(results) {
     const dms = [], g = [], serials = [], bvs = new Map();
     for (const r of results) {
-      const v = r.format !== 'DataMatrix' && bv(r.text); if (v) { bvs.set(v.id, v); continue; }
+      const v = mn(r.text) || (r.format !== 'DataMatrix' && bv(r.text)); if (v) { bvs.set(v.id, v); continue; }
       if (r.format === 'DataMatrix') { const b = dm(r.text); if (b) dms.push(b); }
       else if (/^\(\d/.test(r.text)) { const x = gs1(r.text); if (x) g.push(x); }
       else if (/^\d{22}$/.test(r.text.trim())) serials.push(r.text.trim());
@@ -322,7 +332,7 @@ const Parse = (() => {
       return { boxes: [], hint: true, note: 'This label has no weight in the square code. Point the camera at the LONG barcode at the top right (the one with (3103) under it), held level and close.' };
     return { boxes: [], note: results.length ? 'A code was read but it holds no weight. Get the whole label in the photo.' : 'No code found. Hold the phone closer, keep it still, and make sure the label is lit.' };
   }
-  return { dm, gs1, gs1raw, bv, scanned, boxes, ymd };
+  return { dm, gs1, gs1raw, bv, mn, scanned, boxes, ymd };
 })();
 if (typeof module !== 'undefined') module.exports = Parse;
 
@@ -332,7 +342,7 @@ if (typeof module !== 'undefined') module.exports = Parse;
 {
 const $ = id => document.getElementById(id);
 // Labels that are known before anyone scans them (product code -> cut)
-const KNOWN = { G97898430860556: 'Eyeround Friboi', BV7901018: 'Beauvallet Frozen Fat' };
+const KNOWN = { G97898430860556: 'Eyeround Friboi', BV7901018: 'Beauvallet Frozen Fat', MN97955: 'Knuckle Minerva' };
 const CUTS = ['Knuckle','Topside','Flat','Eyeround','Eyeround Friboi','Striploin','Cuberoll','Heart of Rump','Tenderloin','Heel','Neck','Shoulder','Chuck','Brisket','Chuck-Tender'];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -481,8 +491,10 @@ async function addBoxes(found, fromCamera) {
     let cut = (b.code && (cuts[b.code] || KNOWN[b.code])) || (b.gtin && (cuts['G' + b.gtin] || KNOWN['G' + b.gtin]));
     if (!cut) {
       beep(true);
-      cut = await askCut(`New product code ${b.code.slice(1)} · box of ${kg(b.net)} kg`);
+      const isMn = /^MN/.test(b.code);
+      cut = await askCut(`New ${isMn ? 'Minerva ' : ''}product code ${b.code.replace(/^(MN|BV|[A-Z])/, '')} · box of ${kg(b.net)} kg`);
       if (!cut) continue;
+      if (isMn && !/ Minerva$/.test(cut)) cut += ' Minerva';
       saveCut(b.code, cut);
     }
     if (b.gtin && !cuts['G' + b.gtin]) saveCut('G' + b.gtin, cut);
@@ -768,8 +780,8 @@ $('xlsone').onclick = e => { const o = orders[curId]; if (o) exportXlsx([curId],
 // ---------- Wizard import file (Functions > Import Sales from File) ----------
 const WIZ = {'Knuckle':'100','Topside':'101','Heart of Rump':'102','Striploin':'103','Tenderloin':'104','Cuberoll':'105','Flat':'106','Eyeround':'107','Eyeround Friboi':'107','Beauvallet Frozen Fat':'173','Heel':'108','Neck':'109','Shoulder':'110','Chuck':'111','Chuck-Tender':'112','Brisket':'113','Baby Top':'114','Flank':'116','Chain of Rump':'117','Picanha':'119','Mixed':'120'};
 const FROZEN = {'Frozen Indian Knuckle':['300',20],'Frozen Indian Topside':['301',20],'Frozen Indian Rump':['302',20],'Frozen Indian Striploin':['303',20],'Frozen Indian Tenderloin':['304',20],'Frozen Indian Silverside':['305',20],'Frozen Indian Eyeround':['306',20],'Frozen Indian Chuck':['307',20],'Frozen Indian Cubroll':['308',20],'Frozen Indian Whole Legs':['309',0],'Frozen Indian Forequarter':['310',20],'Frozen Indian Trimming':['311',20],'Frozen Indian Neck':['312',20],'Frozen Indian Blade':['313',20],'Frozen Indian Brisket':['314',20],'Frozen Indian Chuck-Tender':['315',20],'Chicken Breast':['650',12]};
-const nm = c => FROZEN[c] || / Frozen /.test(c) ? c : !wizCode(c) ? c : / Friboi$/.test(c) ? c.replace(/ Friboi$/, ' Chilled Friboi') : c + ' Chilled GJ';
-const wizCode = c => (FROZEN[c] || [])[0] || WIZ[c] || WIZ[Object.keys(WIZ).find(k => k.toLowerCase() === String(c).trim().toLowerCase())];
+const nm = c => FROZEN[c] || / Frozen /.test(c) ? c : !wizCode(c) ? c : / (Friboi|Minerva)$/.test(c) ? c.replace(/ (Friboi|Minerva)$/, ' Chilled $1') : c + ' Chilled GJ';
+const wizCode = c => (FROZEN[c] || [])[0] || WIZ[c] || WIZ[Object.keys(WIZ).find(k => k.toLowerCase() === String(c).trim().toLowerCase())] || (/ (Friboi|Minerva)$/.test(c) ? wizCode(String(c).replace(/ (Friboi|Minerva)$/, '')) : undefined);
 function wizardCsv(o) {
   const head = 'product,supplier_code,barcode,color,size,cupsize,sn,unit,selling_price,qty,disc_pc,length,width,height,description';
   const rows = [], miss = [];
