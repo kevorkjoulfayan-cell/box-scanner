@@ -123,6 +123,7 @@ header h1{font-size:28px}
     <button id="copyw" type="button">Copy every box weight</button>
     <button id="xlsone" type="button">Download Excel (this order)</button>
     <button id="wizdn" type="button">Wizard file + delivery order</button>
+    <button id="rmall" type="button">Remove all boxes</button>
     <button id="wizbtn" type="button" hidden>File for Wizard</button>
     <button id="dnbtn" type="button" hidden>Print delivery order</button>
   </div>
@@ -665,6 +666,13 @@ $('lines').onclick = async e => {
   const o = orders[curId], j = o.boxes.findIndex(x => x.id === b.id && x.at === b.at);
   if (j >= 0) { o.boxes.splice(j, 1); send({ op: 'removeBox', id: curId, boxId: b.id }); cache(); }
   render();
+};
+$('rmall').onclick = async () => {
+  const o = orders[curId]; if (!o || !(o.boxes || []).length) return;
+  const n = o.boxes.length, t = kg(o.boxes.reduce((s, b) => s + (b.dup ? 0 : b.net), 0));
+  if (!await ask('Remove ALL boxes?', `All ${n} boxes (${t} kg) in ${o.client}'s order will be removed. The order itself stays.`, ['Keep', 'Remove all'])) return;
+  for (const b of o.boxes.splice(0)) send({ op: 'removeBox', id: curId, boxId: b.id });
+  cache(); render(); say(`Removed ${n} boxes`, 'good');
 };
 $('donef').onsubmit = e => {
   e.preventDefault(); const o = orders[curId]; if (!o) return;
