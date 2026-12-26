@@ -97,6 +97,7 @@ header h1{font-size:28px}
       <button id="manbtn" type="button">Type a box</button>
       <button id="fzbtn" type="button">Frozen items</button>
     </div>
+    <div id="bvbar" hidden style="margin-top:8px;padding:10px 12px;border:2px solid var(--ink);border-radius:12px;justify-content:space-between;align-items:center;gap:8px"><span>Beauvallet boxes go to: <b id="bvname"></b></span><button id="bvchange" type="button" style="min-height:40px">Change</button></div>
     <div id="msg" role="status"></div>
   </section>
 </main>
@@ -342,7 +343,9 @@ if (typeof module !== 'undefined') module.exports = Parse;
 {
 const $ = id => document.getElementById(id);
 // Labels that are known before anyone scans them (product code -> cut)
-const KNOWN = { G97898430860556: 'Eyeround Friboi', BV7901018: 'Beauvallet Frozen Fat', MN97955: 'Knuckle Minerva' };
+const BVITEMS = { 'Beauvallet Frozen Fat': '173', 'Beauvallet Frozen Shoulder': '163', 'Beauvallet Frozen Neck': '157' };
+const bvSel = {};
+const KNOWN = { G97898430860556: 'Eyeround Friboi', MN97955: 'Knuckle Minerva' };
 const CUTS = ['Knuckle','Topside','Flat','Eyeround','Eyeround Friboi','Striploin','Cuberoll','Heart of Rump','Tenderloin','Heel','Neck','Shoulder','Chuck','Brisket','Chuck-Tender'];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -451,10 +454,10 @@ function sameWeight(b) {
 
 // ---------- dialogs ----------
 const dialogOpen = () => !!document.querySelector('dialog[open]');
-function askCut(info) {
+function askCut(info, list = CUTS) {
   return new Promise(res => {
     const d = $('cutdlg'); $('cutinfo').textContent = info;
-    $('cutchips').innerHTML = CUTS.map(c => `<button type="button" data-c="${esc(c)}">${esc(c)}</button>`).join('');
+    $('cutchips').innerHTML = list.map(c => `<button type="button" data-c="${esc(c)}">${esc(c)}</button>`).join('');
     $('cutother').value = '';
     let v = null; const done = c => { v = c; d.close(); };
     $('cutchips').onclick = e => { const c = e.target.closest('button')?.dataset.c; if (c) done(c); };
@@ -488,7 +491,11 @@ async function addBoxes(found, fromCamera) {
   if (!orders[curId]) return 0;
   let added = 0, last = '';
   for (const b of found) {
-    let cut = (b.code && (cuts[b.code] || KNOWN[b.code])) || (b.gtin && (cuts['G' + b.gtin] || KNOWN['G' + b.gtin]));
+    // Beauvallet barcodes do not say which cut is inside: use the item picked for this order (asked once)
+    if (b.code === 'BV7901018') {
+      if (!bvSel[curId]) { beep(true); const c = await askCut(`Beauvallet box of ${kg(b.net)} kg: which item? Every Beauvallet box after this goes to the same item until you tap Change.`, Object.keys(BVITEMS)); if (!c) continue; bvSel[curId] = c; render(); }
+    }
+    let cut = b.code === 'BV7901018' ? bvSel[curId] : (b.code && (cuts[b.code] || KNOWN[b.code])) || (b.gtin && (cuts['G' + b.gtin] || KNOWN['G' + b.gtin]));
     if (!cut) {
       beep(true);
       const isMn = /^MN/.test(b.code);
@@ -627,6 +634,8 @@ $('fzok').onclick = () => {
   const tot = list.reduce((a, b) => a + b, 0), same = list.every(w => w === list[0]);
   cache(); render(); say(`Added ${list.length} \u00d7 ${cut}${same ? ' ' + kg(list[0]) + ' kg' : ''} = ${kg(tot)} kg`, 'good');
 };
+
+$('bvchange').onclick = async () => { const c = await askCut('Beauvallet boxes from now on go to:', Object.keys(BVITEMS)); if (c) { bvSel[curId] = c; render(); say('Beauvallet boxes now go to ' + c.replace('Beauvallet Frozen ', ''), 'good'); } };
 
 // ---------- orders ----------
 $('orderbar').onsubmit = e => {
@@ -778,7 +787,7 @@ async function exportXlsx(ids, name, btn) {
 }
 $('xlsone').onclick = e => { const o = orders[curId]; if (o) exportXlsx([curId], `${o.day} ${o.client.replace(/[^\p{L}\p{N} ._-]/gu, '')}.xlsx`, e.target); };
 // ---------- Wizard import file (Functions > Import Sales from File) ----------
-const WIZ = {'Knuckle':'100','Topside':'101','Heart of Rump':'102','Striploin':'103','Tenderloin':'104','Cuberoll':'105','Flat':'106','Eyeround':'107','Eyeround Friboi':'107','Beauvallet Frozen Fat':'173','Heel':'108','Neck':'109','Shoulder':'110','Chuck':'111','Chuck-Tender':'112','Brisket':'113','Baby Top':'114','Flank':'116','Chain of Rump':'117','Picanha':'119','Mixed':'120'};
+const WIZ = {'Knuckle':'100','Topside':'101','Heart of Rump':'102','Striploin':'103','Tenderloin':'104','Cuberoll':'105','Flat':'106','Eyeround':'107','Eyeround Friboi':'107',...BVITEMS,'Heel':'108','Neck':'109','Shoulder':'110','Chuck':'111','Chuck-Tender':'112','Brisket':'113','Baby Top':'114','Flank':'116','Chain of Rump':'117','Picanha':'119','Mixed':'120'};
 const FROZEN = {'Frozen Indian Knuckle':['300',20],'Frozen Indian Topside':['301',20],'Frozen Indian Rump':['302',20],'Frozen Indian Striploin':['303',20],'Frozen Indian Tenderloin':['304',20],'Frozen Indian Silverside':['305',20],'Frozen Indian Eyeround':['306',20],'Frozen Indian Chuck':['307',20],'Frozen Indian Cubroll':['308',20],'Frozen Indian Whole Legs':['309',0],'Frozen Indian Forequarter':['310',20],'Frozen Indian Trimming':['311',20],'Frozen Indian Neck':['312',20],'Frozen Indian Blade':['313',20],'Frozen Indian Brisket':['314',20],'Frozen Indian Chuck-Tender':['315',20],'Chicken Breast':['650',12]};
 const nm = c => FROZEN[c] || / Frozen /.test(c) ? c : !wizCode(c) ? c : / (Friboi|Minerva)$/.test(c) ? c.replace(/ (Friboi|Minerva)$/, ' Chilled $1') : c + ' Chilled GJ';
 const wizCode = c => (FROZEN[c] || [])[0] || WIZ[c] || WIZ[Object.keys(WIZ).find(k => k.toLowerCase() === String(c).trim().toLowerCase())] || (/ (Friboi|Minerva)$/.test(c) ? wizCode(String(c).replace(/ (Friboi|Minerva)$/, '')) : undefined);
@@ -806,6 +815,7 @@ $('xlsall').onclick = e => exportXlsx(Object.keys(orders), `Box scans to ${today
 
 // ---------- screen ----------
 function render() {
+  if ($('bvbar')) { const v = bvSel[curId]; $('bvbar').hidden = !v; $('bvbar').style.display = v ? 'flex' : 'none'; $('bvname').textContent = v ? v.replace('Beauvallet Frozen ', '') : ''; }
   if ($('myname')) $('myname').textContent = ME ? ' (' + ME + ')' : '';
   const o = orders[curId];
   $('cur').hidden = $('detail').hidden = !o;
