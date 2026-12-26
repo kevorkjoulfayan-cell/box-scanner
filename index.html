@@ -347,7 +347,7 @@ if (typeof module !== 'undefined') module.exports = Parse;
 {
 const $ = id => document.getElementById(id);
 // Labels that are known before anyone scans them (product code -> cut)
-const BVITEMS = { 'Beauvallet Frozen Fat': '173', 'Beauvallet Frozen Shoulder': '163', 'Beauvallet Frozen Neck': '157' };
+const BVITEMS = { 'Beauvallet Frozen Fat': '173', 'Beauvallet Frozen Shoulder': '163', 'Beauvallet Frozen Neck': '157', 'Beauvallet Frozen Chuck': '160' };
 const KNOWN = { G97898430860556: 'Eyeround Friboi', MN97955: 'Knuckle Minerva', BV7901018801555: 'Beauvallet Frozen Neck', BV7901018801647: 'Beauvallet Frozen Shoulder', BV7901018801586: 'Beauvallet Frozen Fat', BV7901018801616: 'Beauvallet Frozen Fat' };
 const CUTS = ['Knuckle','Topside','Flat','Eyeround','Eyeround Friboi','Striploin','Cuberoll','Heart of Rump','Tenderloin','Heel','Neck','Shoulder','Chuck','Brisket','Chuck-Tender'];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
