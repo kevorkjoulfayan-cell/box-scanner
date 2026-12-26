@@ -664,26 +664,24 @@ function openDO(withWizard) {
   // 10 boxes per column like the pad; a cut with more boxes continues in the next column(s)
   const PER = 6, ROWS = 10, colsAll = [];
   // Frozen items with a fixed weight per box: one summary line each, not a cell per box
-  const isFix = c => FROZEN[c] && FROZEN[c][1], fixed = cuts.filter(([c]) => isFix(c));
-  const split = l => { const m = new Map(); for (const b of l) m.set(b.net, (m.get(b.net) || 0) + 1); return [...m].sort((a, b) => b[0] - a[0]).map(([w, n]) => `${n} \u00d7 ${kg(w).replace(/\.?0+$/, '')} kg`).join(' + '); };
-  for (const [c, l] of cuts.filter(([c]) => !isFix(c))) for (let i = 0; i < l.length; i += ROWS) colsAll.push([c + (i ? ' (cont.)' : ''), l.slice(i, i + ROWS)]);
+  const isFix = c => FROZEN[c] && FROZEN[c][1];
+  const split = l => { const m = new Map(); for (const b of l) m.set(b.net, (m.get(b.net) || 0) + 1); return [...m].sort((a, b) => b[0] - a[0]).map(([w, n]) => `${n} \u00d7 ${kg(w).replace(/\.?0+$/, '')} kg`); };
+  for (const [c, l] of cuts) { if (isFix(c)) { colsAll.push([c, l, split(l)]); continue; } for (let i = 0; i < l.length; i += ROWS) colsAll.push([c + (i ? ' (cont.)' : ''), l.slice(i, i + ROWS)]); }
   const pages = [];
   for (let i = 0; i < colsAll.length; i += PER) pages.push(colsAll.slice(i, i + PER));
-  if (!pages.length) pages.push([]);
   const all = cuts.flatMap(([, l]) => l);
   const page = (pc, last) => {
     const cols = [...pc]; while (cols.length < PER) cols.push(['', []]);
     const rows = ROWS;
     let r = `<tr class="hd"><th>Item</th>${cols.map(([c]) => `<td class="it">${esc(c)}</td>`).join('')}</tr>`;
     r += `<tr class="hd pr"><th>Price</th>${cols.map(() => '<td></td>').join('')}</tr>`;
-    for (let k = 0; k < rows; k++) r += `<tr><th>${k + 1}</th>${cols.map(([, l]) => `<td>${l[k] ? kg(l[k].net) : ''}</td>`).join('')}</tr>`;
+    for (let k = 0; k < rows; k++) r += `<tr><th>${k + 1}</th>${cols.map(([, l, fx]) => `<td>${fx ? (fx[k] ? `<b>${esc(fx[k])}</b>` : '') : l[k] ? kg(l[k].net) : ''}</td>`).join('')}</tr>`;
     r += `<tr class="tot"><th>Total</th>${cols.map(([c, l]) => `<td>${c ? `${sum(l)}<small>${l.length} ${l.length === 1 ? 'box' : 'boxes'}</small>` : ''}</td>`).join('')}</tr>`;
     return `<div class="pg">
 <div class="top"><div class="adr">Bourj Hammoud - Polycarbos Street<br>Beirut - Lebanon<br>Tel: 961 1 247766<br>Mob: 961 3 896602 - 961 3 848196</div><div class="logo">OHANNESS</div></div>
 <div class="title"><b>Delivery Order</b><span>&#8470; ${esc(o.invoice || '')}</span></div>
 <table class="cl"><tr><th>Client&rsquo;s Name:</th><td>${esc(o.client)}</td></tr><tr><th>Date:</th><td>${esc(fmtD(o.day))}</td></tr></table>
-${pc.length ? `<table class="g">${r}</table>` : ''}
-${last && fixed.length ? `<table class="fx"><tr><th>Item</th><th>Price</th><th>Boxes</th><th>Total</th></tr>${fixed.map(([c, l]) => `<tr><td>${esc(c)}</td><td></td><td>${split(l)}<small>${l.length} ${l.length === 1 ? 'box' : 'boxes'}</small></td><td>${sum(l)} kg</td></tr>`).join('')}</table>` : ''}
+<table class="g">${r}</table>
 ${last ? `<table class="sum">${cuts.map(([c, l]) => `<tr><td>${esc(c)}</td><td>${l.length} ${l.length === 1 ? 'box' : 'boxes'}</td><td>${sum(l)} kg</td></tr>`).join('')}<tr class="gt"><td>Total</td><td>${all.length} ${all.length === 1 ? 'box' : 'boxes'}</td><td>${sum(all)} kg</td></tr></table>` : ''}
 <div class="sig"><div>Management</div><div>Driver</div><div>Customer Signature</div></div></div>`;
   };
