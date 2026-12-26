@@ -95,6 +95,7 @@ header h1{font-size:28px}
       <button id="torch" type="button" hidden>Light</button>
       <label class="gal"><input id="gal" type="file" accept="image/*" multiple hidden>Photo instead</label>
       <button id="manbtn" type="button">Type a box</button>
+      <button id="fzbtn" type="button">Frozen Indian</button>
     </div>
     <div id="msg" role="status"></div>
   </section>
@@ -173,6 +174,13 @@ dialog h2{font-size:24px;margin-bottom:6px}
   <select id="mancut" aria-label="Cut"></select>
   <div class="dlgrow"><input id="mankg" inputmode="decimal" placeholder="Net kg, e.g. 13.652" aria-label="Net kg"></div>
   <div class="dlgrow"><button id="mancancel" type="button">Cancel</button><button id="manok" class="primary" type="button">Add box</button></div>
+</dialog>
+<dialog id="fzdlg">
+  <h2>Frozen Indian</h2>
+  <p class="mute">Fixed weight: 20 kg a box (Tenderloin 18 kg).</p>
+  <select id="fzcut" aria-label="Item"></select>
+  <div class="dlgrow"><input id="fzn" inputmode="numeric" placeholder="Number of boxes, e.g. 5" aria-label="Number of boxes"></div>
+  <div class="dlgrow"><button id="fzcancel" type="button">Cancel</button><button id="fzok" class="primary" type="button">Add boxes</button></div>
 </dialog>
 <div id="dov" hidden><div class="dovbar"><button id="dovclose" type="button">Close</button><button id="dovprint" class="primary" type="button">Print</button><button id="dovwiz" type="button">Download Wizard file</button></div><div id="dovmsg"></div><iframe id="dovframe" title="Delivery order"></iframe></div>
 <style>
@@ -571,6 +579,18 @@ $('manok').onclick = () => {
   o.boxes.push(box); send({ op: 'addBox', id: curId, box }); cache(); render(); say(`Added ${nm(box.cut)} ${kg(n)} kg (typed)`, 'good');
 };
 
+// ---------- frozen Indian (fixed weight, no barcode) ----------
+$('fzbtn').onclick = () => { $('fzcut').innerHTML = Object.entries(FROZEN).map(([c, [, w]]) => `<option value="${esc(c)}">${esc(c)} (${w} kg)</option>`).join(''); $('fzn').value = ''; $('fzdlg').showModal(); };
+$('fzcancel').onclick = () => $('fzdlg').close();
+$('fzok').onclick = () => {
+  const n = parseInt($('fzn').value, 10);
+  if (!(n > 0 && n <= 200)) { $('fzn').focus(); return; }
+  $('fzdlg').close();
+  const o = orders[curId], cut = $('fzcut').value, w = FROZEN[cut][1], t = Date.now();
+  for (let i = 0; i < n; i++) { const box = { id: 'F' + t + '-' + i, cut, net: w, code: '', at: t, typed: true }; o.boxes.push(box); send({ op: 'addBox', id: curId, box }); }
+  cache(); render(); say(`Added ${n} \u00d7 ${cut} ${w} kg = ${kg(n * w)} kg`, 'good');
+};
+
 // ---------- orders ----------
 $('orderbar').onsubmit = e => {
   e.preventDefault();
@@ -702,7 +722,7 @@ async function exportXlsx(ids, name, btn) {
     const boxes = [['Date', 'Client', 'Status', 'Invoice', 'Cut', 'Net kg', 'Best before', 'Production', 'Box no.', 'Scanned at', 'Note', 'Scanned by']];
     const tots = [['Date', 'Client', 'Invoice', 'Cut', 'Boxes', 'Net kg']];
     for (const o of list) {
-      for (const b of o.boxes || []) { const t = new Date(b.at); boxes.push([o.day, o.client, o.status, o.invoice || '', nm(b.cut), b.net, fmtD(b.exp), fmtD(b.prod), b.typed ? '' : String(b.id).replace(/~.*/, ''), pad(t.getHours()) + ':' + pad(t.getMinutes()), b.dup ? 'scanned twice, not counted' : b.again ? 'also in another order' : b.typed ? 'typed by hand' : '', b.by || o.by || '']); }
+      for (const b of o.boxes || []) { const t = new Date(b.at); boxes.push([o.day, o.client, o.status, o.invoice || '', nm(b.cut), b.net, fmtD(b.exp), fmtD(b.prod), b.typed ? '' : String(b.id).replace(/~.*/, ''), pad(t.getHours()) + ':' + pad(t.getMinutes()), b.dup ? 'scanned twice, not counted' : b.again ? 'also in another order' : FROZEN[b.cut] ? 'fixed weight' : b.typed ? 'typed by hand' : '', b.by || o.by || '']); }
       for (const [c, l] of groups(o)) { const k = l.filter(b => !b.dup); tots.push([o.day, o.client, o.invoice || '', nm(c), k.length, Math.round(k.reduce((s, b) => s + b.net, 0) * 1000) / 1000]); }
     }
     const wb = X.utils.book_new(), w1 = X.utils.aoa_to_sheet(tots), w2 = X.utils.aoa_to_sheet(boxes);
@@ -718,8 +738,9 @@ async function exportXlsx(ids, name, btn) {
 $('xlsone').onclick = e => { const o = orders[curId]; if (o) exportXlsx([curId], `${o.day} ${o.client.replace(/[^\p{L}\p{N} ._-]/gu, '')}.xlsx`, e.target); };
 // ---------- Wizard import file (Functions > Import Sales from File) ----------
 const WIZ = {'Knuckle':'100','Topside':'101','Heart of Rump':'102','Striploin':'103','Tenderloin':'104','Cuberoll':'105','Flat':'106','Eyeround':'107','Eyeround Friboi':'107','Heel':'108','Neck':'109','Shoulder':'110','Chuck':'111','Chuck-Tender':'112','Brisket':'113','Baby Top':'114','Flank':'116','Chain of Rump':'117','Picanha':'119','Mixed':'120'};
-const nm = c => !wizCode(c) ? c : / Friboi$/.test(c) ? c.replace(/ Friboi$/, ' Chilled Friboi') : c + ' Chilled GJ';
-const wizCode = c => WIZ[c] || WIZ[Object.keys(WIZ).find(k => k.toLowerCase() === String(c).trim().toLowerCase())];
+const FROZEN = {'Frozen Indian Knuckle':['300',20],'Frozen Indian Topside':['301',20],'Frozen Indian Rump':['302',20],'Frozen Indian Striploin':['303',20],'Frozen Indian Tenderloin':['304',18],'Frozen Indian Silverside':['305',20],'Frozen Indian Eyeround':['306',20],'Frozen Indian Chuck':['307',20],'Frozen Indian Cubroll':['308',20],'Frozen Indian Whole Legs':['309',20],'Frozen Indian Forequarter':['310',20],'Frozen Indian Trimming':['311',20],'Frozen Indian Neck':['312',20],'Frozen Indian Blade':['313',20],'Frozen Indian Brisket':['314',20],'Frozen Indian Chuck-Tender':['315',20]};
+const nm = c => FROZEN[c] ? c : !wizCode(c) ? c : / Friboi$/.test(c) ? c.replace(/ Friboi$/, ' Chilled Friboi') : c + ' Chilled GJ';
+const wizCode = c => (FROZEN[c] || [])[0] || WIZ[c] || WIZ[Object.keys(WIZ).find(k => k.toLowerCase() === String(c).trim().toLowerCase())];
 function wizardCsv(o) {
   const head = 'product,supplier_code,barcode,color,size,cupsize,sn,unit,selling_price,qty,disc_pc,length,width,height,description';
   const rows = [], miss = [];
@@ -756,7 +777,7 @@ function render() {
     $('lines').innerHTML = groups(o).map(([c, l]) => {
       const kk = l.filter(b => !b.dup), first = kk.map(b => b.exp).filter(Boolean).sort()[0];
       return `<div class="cut"><b>${esc(nm(c))}</b><span>${kk.length} · ${kg(kk.reduce((s, b) => s + b.net, 0))} kg${first ? ` · earliest BB ${esc(fmtD(first))}` : ''}</span></div><ul>` +
-        l.map((b, j) => `<li class="${b.dup ? 'dup' : ''}"><span class="n">${j + 1}</span><span class="id">${b.typed ? 'typed by hand' : b.dup ? 'scanned twice: not counted' : b.again ? 'also in another order' : ''}${b.exp ? `${b.typed || b.dup || b.again ? ' · ' : ''}<span class="${daysLeft(b.exp) < 21 ? 'late' : ''}">Best before ${esc(fmtD(b.exp))}</span>` : ''}</span><span class="kg">${kg(b.net)}</span><button class="x" type="button" data-i="${b.i}" aria-label="Remove box">×</button></li>`).join('') + '</ul>';
+        l.map((b, j) => `<li class="${b.dup ? 'dup' : ''}"><span class="n">${j + 1}</span><span class="id">${FROZEN[b.cut] ? 'fixed weight' : b.typed ? 'typed by hand' : b.dup ? 'scanned twice: not counted' : b.again ? 'also in another order' : ''}${b.exp ? `${b.typed || b.dup || b.again ? ' · ' : ''}<span class="${daysLeft(b.exp) < 21 ? 'late' : ''}">Best before ${esc(fmtD(b.exp))}</span>` : ''}</span><span class="kg">${kg(b.net)}</span><button class="x" type="button" data-i="${b.i}" aria-label="Remove box">×</button></li>`).join('') + '</ul>';
     }).join('') || '<p class="mute">No boxes yet. Start scanning.</p>';
     $('inv').value = o.invoice || '';
     document.querySelector('#donef .primary').textContent = (o.boxes || []).length ? 'Order done' : 'Remove empty order';
