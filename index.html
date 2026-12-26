@@ -256,9 +256,24 @@ const Parse = (() => {
     }
     return out || null;
   }
+  // Beauvallet long barcodes break the GS1 rules: 13- or 14-digit product code and 5-digit weights,
+  // e.g. 01 7901018801586 3103 25828 3303 26685 30 1  ->  net 25.828 kg, gross 26.685 kg
+  function bv(text) {
+    const d = String(text).replace(/^\][A-Za-z]\d/, '').replace(/[^0-9]/g, '');
+    if (!d.startsWith('01')) return null;
+    for (const L of [14, 13]) {
+      const p = 2 + L;
+      if (d.substr(p, 4) !== '3103' || d.substr(p + 9, 4) !== '3303') continue;
+      const gtin = d.substr(2, L).slice(-13), net = +d.substr(p + 4, 5) / 1000, gross = +d.substr(p + 13, 5) / 1000;
+      if (!gtin.startsWith('7901018') || !(net > 1 && net < 60 && gross > net && gross - net < 3)) continue;
+      return { id: 'B' + gtin + '-' + net + '-' + gross, code: 'BV7901018', net, gross, src: 'long barcode' };
+    }
+    return null;
+  }
   // One code typed in by a handheld scanner.
   function scanned(text) {
     const t = text.trim();
+    const v = bv(t); if (v) return { boxes: [v] };
     const d = dm(t.replace(/^\][A-Za-z]\d/, ''));
     if (d) return { boxes: [d] };
     const h = /^\(\d/.test(t) ? t : gs1raw(t);
@@ -270,8 +285,9 @@ const Parse = (() => {
   }
   // Turn all codes read from one photo into boxes.
   function boxes(results) {
-    const dms = [], g = [], serials = [];
+    const dms = [], g = [], serials = [], bvs = new Map();
     for (const r of results) {
+      const v = r.format !== 'DataMatrix' && bv(r.text); if (v) { bvs.set(v.id, v); continue; }
       if (r.format === 'DataMatrix') { const b = dm(r.text); if (b) dms.push(b); }
       else if (/^\(\d/.test(r.text)) { const x = gs1(r.text); if (x) g.push(x); }
       else if (/^\d{22}$/.test(r.text.trim())) serials.push(r.text.trim());
@@ -283,6 +299,7 @@ const Parse = (() => {
     const dates = b => { if (exps.length === 1) b.exp = exps[0]; if (prods.length === 1) b.prod = prods[0]; return b; };
     const seen = new Set(), list = [];
     for (const b of dms) if (!seen.has(b.id)) { seen.add(b.id); list.push(b); }
+    if (!list.length && bvs.size) return { boxes: [...bvs.values()] };
     if (list.length) {
       // Add the barcode product code when the photo holds exactly one label.
       const w = g.find(x => x.net != null);
@@ -305,7 +322,7 @@ const Parse = (() => {
       return { boxes: [], hint: true, note: 'This label has no weight in the square code. Point the camera at the LONG barcode at the top right (the one with (3103) under it), held level and close.' };
     return { boxes: [], note: results.length ? 'A code was read but it holds no weight. Get the whole label in the photo.' : 'No code found. Hold the phone closer, keep it still, and make sure the label is lit.' };
   }
-  return { dm, gs1, gs1raw, scanned, boxes, ymd };
+  return { dm, gs1, gs1raw, bv, scanned, boxes, ymd };
 })();
 if (typeof module !== 'undefined') module.exports = Parse;
 
@@ -315,7 +332,7 @@ if (typeof module !== 'undefined') module.exports = Parse;
 {
 const $ = id => document.getElementById(id);
 // Labels that are known before anyone scans them (product code -> cut)
-const KNOWN = { G97898430860556: 'Eyeround Friboi' };
+const KNOWN = { G97898430860556: 'Eyeround Friboi', BV7901018: 'Beauvallet Frozen Fat' };
 const CUTS = ['Knuckle','Topside','Flat','Eyeround','Eyeround Friboi','Striploin','Cuberoll','Heart of Rump','Tenderloin','Heel','Neck','Shoulder','Chuck','Brisket','Chuck-Tender'];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -749,9 +766,9 @@ async function exportXlsx(ids, name, btn) {
 }
 $('xlsone').onclick = e => { const o = orders[curId]; if (o) exportXlsx([curId], `${o.day} ${o.client.replace(/[^\p{L}\p{N} ._-]/gu, '')}.xlsx`, e.target); };
 // ---------- Wizard import file (Functions > Import Sales from File) ----------
-const WIZ = {'Knuckle':'100','Topside':'101','Heart of Rump':'102','Striploin':'103','Tenderloin':'104','Cuberoll':'105','Flat':'106','Eyeround':'107','Eyeround Friboi':'107','Heel':'108','Neck':'109','Shoulder':'110','Chuck':'111','Chuck-Tender':'112','Brisket':'113','Baby Top':'114','Flank':'116','Chain of Rump':'117','Picanha':'119','Mixed':'120'};
+const WIZ = {'Knuckle':'100','Topside':'101','Heart of Rump':'102','Striploin':'103','Tenderloin':'104','Cuberoll':'105','Flat':'106','Eyeround':'107','Eyeround Friboi':'107','Beauvallet Frozen Fat':'173','Heel':'108','Neck':'109','Shoulder':'110','Chuck':'111','Chuck-Tender':'112','Brisket':'113','Baby Top':'114','Flank':'116','Chain of Rump':'117','Picanha':'119','Mixed':'120'};
 const FROZEN = {'Frozen Indian Knuckle':['300',20],'Frozen Indian Topside':['301',20],'Frozen Indian Rump':['302',20],'Frozen Indian Striploin':['303',20],'Frozen Indian Tenderloin':['304',20],'Frozen Indian Silverside':['305',20],'Frozen Indian Eyeround':['306',20],'Frozen Indian Chuck':['307',20],'Frozen Indian Cubroll':['308',20],'Frozen Indian Whole Legs':['309',0],'Frozen Indian Forequarter':['310',20],'Frozen Indian Trimming':['311',20],'Frozen Indian Neck':['312',20],'Frozen Indian Blade':['313',20],'Frozen Indian Brisket':['314',20],'Frozen Indian Chuck-Tender':['315',20],'Chicken Breast':['650',12]};
-const nm = c => FROZEN[c] ? c : !wizCode(c) ? c : / Friboi$/.test(c) ? c.replace(/ Friboi$/, ' Chilled Friboi') : c + ' Chilled GJ';
+const nm = c => FROZEN[c] || / Frozen /.test(c) ? c : !wizCode(c) ? c : / Friboi$/.test(c) ? c.replace(/ Friboi$/, ' Chilled Friboi') : c + ' Chilled GJ';
 const wizCode = c => (FROZEN[c] || [])[0] || WIZ[c] || WIZ[Object.keys(WIZ).find(k => k.toLowerCase() === String(c).trim().toLowerCase())];
 function wizardCsv(o) {
   const head = 'product,supplier_code,barcode,color,size,cupsize,sn,unit,selling_price,qty,disc_pc,length,width,height,description';
