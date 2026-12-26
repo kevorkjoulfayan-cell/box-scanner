@@ -177,7 +177,7 @@ dialog h2{font-size:24px;margin-bottom:6px}
 </dialog>
 <dialog id="fzdlg">
   <h2>Frozen Indian</h2>
-  <p class="mute">Fixed weight: 20 kg a box (Tenderloin 18 kg).</p>
+  <p class="mute">Fixed weight: 20 kg a box.</p>
   <select id="fzcut" aria-label="Item"></select>
   <div class="dlgrow"><input id="fzn" inputmode="numeric" placeholder="Number of boxes, e.g. 5" aria-label="Number of boxes"></div>
   <div class="dlgrow"><button id="fzcancel" type="button">Cancel</button><button id="fzok" class="primary" type="button">Add boxes</button></div>
@@ -738,7 +738,7 @@ async function exportXlsx(ids, name, btn) {
 $('xlsone').onclick = e => { const o = orders[curId]; if (o) exportXlsx([curId], `${o.day} ${o.client.replace(/[^\p{L}\p{N} ._-]/gu, '')}.xlsx`, e.target); };
 // ---------- Wizard import file (Functions > Import Sales from File) ----------
 const WIZ = {'Knuckle':'100','Topside':'101','Heart of Rump':'102','Striploin':'103','Tenderloin':'104','Cuberoll':'105','Flat':'106','Eyeround':'107','Eyeround Friboi':'107','Heel':'108','Neck':'109','Shoulder':'110','Chuck':'111','Chuck-Tender':'112','Brisket':'113','Baby Top':'114','Flank':'116','Chain of Rump':'117','Picanha':'119','Mixed':'120'};
-const FROZEN = {'Frozen Indian Knuckle':['300',20],'Frozen Indian Topside':['301',20],'Frozen Indian Rump':['302',20],'Frozen Indian Striploin':['303',20],'Frozen Indian Tenderloin':['304',18],'Frozen Indian Silverside':['305',20],'Frozen Indian Eyeround':['306',20],'Frozen Indian Chuck':['307',20],'Frozen Indian Cubroll':['308',20],'Frozen Indian Whole Legs':['309',20],'Frozen Indian Forequarter':['310',20],'Frozen Indian Trimming':['311',20],'Frozen Indian Neck':['312',20],'Frozen Indian Blade':['313',20],'Frozen Indian Brisket':['314',20],'Frozen Indian Chuck-Tender':['315',20]};
+const FROZEN = {'Frozen Indian Knuckle':['300',20],'Frozen Indian Topside':['301',20],'Frozen Indian Rump':['302',20],'Frozen Indian Striploin':['303',20],'Frozen Indian Tenderloin':['304',20],'Frozen Indian Silverside':['305',20],'Frozen Indian Eyeround':['306',20],'Frozen Indian Chuck':['307',20],'Frozen Indian Cubroll':['308',20],'Frozen Indian Whole Legs':['309',20],'Frozen Indian Forequarter':['310',20],'Frozen Indian Trimming':['311',20],'Frozen Indian Neck':['312',20],'Frozen Indian Blade':['313',20],'Frozen Indian Brisket':['314',20],'Frozen Indian Chuck-Tender':['315',20]};
 const nm = c => FROZEN[c] ? c : !wizCode(c) ? c : / Friboi$/.test(c) ? c.replace(/ Friboi$/, ' Chilled Friboi') : c + ' Chilled GJ';
 const wizCode = c => (FROZEN[c] || [])[0] || WIZ[c] || WIZ[Object.keys(WIZ).find(k => k.toLowerCase() === String(c).trim().toLowerCase())];
 function wizardCsv(o) {
