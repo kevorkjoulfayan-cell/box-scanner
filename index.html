@@ -97,7 +97,6 @@ header h1{font-size:28px}
       <button id="manbtn" type="button">Type a box</button>
       <button id="fzbtn" type="button">Frozen items</button>
     </div>
-    <div id="bvbar" hidden style="margin-top:8px;padding:10px 12px;border:2px solid var(--ink);border-radius:12px;justify-content:space-between;align-items:center;gap:8px"><span>Beauvallet boxes go to: <b id="bvname"></b></span><button id="bvchange" type="button" style="min-height:40px">Change</button></div>
     <div id="msg" role="status"></div>
   </section>
 </main>
@@ -277,7 +276,7 @@ const Parse = (() => {
       if (d.substr(p, 4) !== '3103' || d.substr(p + 9, 4) !== '3303') continue;
       const gtin = d.substr(2, L).slice(-13), net = +d.substr(p + 4, 5) / 1000, gross = +d.substr(p + 13, 5) / 1000;
       if (!gtin.startsWith('7901018') || !(net > 1 && net < 60 && gross > net && gross - net < 3)) continue;
-      return { id: 'B' + gtin + '-' + net + '-' + gross, code: 'BV7901018', net, gross, src: 'long barcode' };
+      return { id: 'B' + gtin + '-' + net + '-' + gross, code: 'BV' + gtin, net, gross, src: 'long barcode' };
     }
     return null;
   }
@@ -344,8 +343,7 @@ if (typeof module !== 'undefined') module.exports = Parse;
 const $ = id => document.getElementById(id);
 // Labels that are known before anyone scans them (product code -> cut)
 const BVITEMS = { 'Beauvallet Frozen Fat': '173', 'Beauvallet Frozen Shoulder': '163', 'Beauvallet Frozen Neck': '157' };
-const bvSel = {};
-const KNOWN = { G97898430860556: 'Eyeround Friboi', MN97955: 'Knuckle Minerva' };
+const KNOWN = { G97898430860556: 'Eyeround Friboi', MN97955: 'Knuckle Minerva', BV7901018801555: 'Beauvallet Frozen Neck', BV7901018801647: 'Beauvallet Frozen Shoulder', BV7901018801586: 'Beauvallet Frozen Fat', BV7901018801616: 'Beauvallet Frozen Fat' };
 const CUTS = ['Knuckle','Topside','Flat','Eyeround','Eyeround Friboi','Striploin','Cuberoll','Heart of Rump','Tenderloin','Heel','Neck','Shoulder','Chuck','Brisket','Chuck-Tender'];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -491,15 +489,12 @@ async function addBoxes(found, fromCamera) {
   if (!orders[curId]) return 0;
   let added = 0, last = '';
   for (const b of found) {
-    // Beauvallet barcodes do not say which cut is inside: use the item picked for this order (asked once)
-    if (b.code === 'BV7901018') {
-      if (!bvSel[curId]) { beep(true); const c = await askCut(`Beauvallet box of ${kg(b.net)} kg: which item? Every Beauvallet box after this goes to the same item until you tap Change.`, Object.keys(BVITEMS)); if (!c) continue; bvSel[curId] = c; render(); }
-    }
-    let cut = b.code === 'BV7901018' ? bvSel[curId] : (b.code && (cuts[b.code] || KNOWN[b.code])) || (b.gtin && (cuts['G' + b.gtin] || KNOWN['G' + b.gtin]));
+    let cut = (b.code && (cuts[b.code] || KNOWN[b.code])) || (b.gtin && (cuts['G' + b.gtin] || KNOWN['G' + b.gtin]));
     if (!cut) {
       beep(true);
       const isMn = /^MN/.test(b.code);
-      cut = await askCut(`New ${isMn ? 'Minerva ' : ''}product code ${b.code.replace(/^(MN|BV|[A-Z])/, '')} · box of ${kg(b.net)} kg`);
+      const isBv = /^BV/.test(b.code);
+      cut = await askCut(`New ${isMn ? 'Minerva ' : isBv ? 'Beauvallet ' : ''}product code ${b.code.replace(/^(MN|BV|[A-Z])/, '')} · box of ${kg(b.net)} kg`, isBv ? Object.keys(BVITEMS) : CUTS);
       if (!cut) continue;
       if (isMn && !/ Minerva$/.test(cut)) cut += ' Minerva';
       saveCut(b.code, cut);
@@ -635,7 +630,6 @@ $('fzok').onclick = () => {
   cache(); render(); say(`Added ${list.length} \u00d7 ${cut}${same ? ' ' + kg(list[0]) + ' kg' : ''} = ${kg(tot)} kg`, 'good');
 };
 
-$('bvchange').onclick = async () => { const c = await askCut('Beauvallet boxes from now on go to:', Object.keys(BVITEMS)); if (c) { bvSel[curId] = c; render(); say('Beauvallet boxes now go to ' + c.replace('Beauvallet Frozen ', ''), 'good'); } };
 
 // ---------- orders ----------
 $('orderbar').onsubmit = e => {
@@ -815,7 +809,6 @@ $('xlsall').onclick = e => exportXlsx(Object.keys(orders), `Box scans to ${today
 
 // ---------- screen ----------
 function render() {
-  if ($('bvbar')) { const v = bvSel[curId]; $('bvbar').hidden = !v; $('bvbar').style.display = v ? 'flex' : 'none'; $('bvname').textContent = v ? v.replace('Beauvallet Frozen ', '') : ''; }
   if ($('myname')) $('myname').textContent = ME ? ' (' + ME + ')' : '';
   const o = orders[curId];
   $('cur').hidden = $('detail').hidden = !o;
