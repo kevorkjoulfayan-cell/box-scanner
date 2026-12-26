@@ -49,8 +49,8 @@ header h1{font-size:28px}
 </section>
 
 <style>
-#orderbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin-bottom:14px}
-#orderbar label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
+#orderbar,#checkbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin-bottom:14px}
+#orderbar label,#checkbar label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
 .cur{border-top:6px solid var(--ink);padding-top:12px;margin-bottom:12px;display:flex;justify-content:space-between;gap:12px;align-items:end;flex-wrap:wrap}
 .cur h2{font-size:30px}
 .tot{text-align:right}
@@ -79,6 +79,10 @@ header h1{font-size:28px}
     <div><label for="client">Client</label><input id="client" list="clients" autocomplete="off" placeholder="Client name"></div>
     <button id="newbtn" type="submit">New order</button>
     <datalist id="clients"></datalist>
+  </form>
+  <form id="checkbar" style="margin-top:10px">
+    <div><label for="supp">Supplier check (boxes received, not sold)</label><input id="supp" autocomplete="off" placeholder="Supplier name"></div>
+    <button type="submit">Supplier check</button>
   </form>
 
   <section id="cur" hidden>
@@ -442,8 +446,11 @@ function beep(ok = true) {
 function saveHead(id) { const o = orders[id]; if (o) send({ op: 'order', id, order: { day: o.day, client: o.client, status: o.status, invoice: o.invoice, created: o.created, by: o.by || '' } }); }
 function cache() { ls.set('bs-cache', JSON.stringify({ orders, cuts })); }
 function saveCut(code, cut) { cuts[code] = cut; cache(); send({ op: 'cut', code, cut }); }
+// Supplier checks (boxes received) are kept apart from sales: a box checked on arrival can still be sold once.
+const isChk = o => /^Supplier check/i.test((o && o.client) || '');
 function findBox(id) {
-  for (const [oid, o] of Object.entries(orders)) for (const b of o.boxes || []) if (b.id === id) return { o, b, oid };
+  const chk = isChk(orders[curId]);
+  for (const [oid, o] of Object.entries(orders)) { if (chk ? oid !== curId : isChk(o)) continue; for (const b of o.boxes || []) if (b.id === id) return { o, b, oid }; }
   return null;
 }
 function sameWeight(b) {
@@ -633,6 +640,13 @@ $('fzok').onclick = () => {
 
 
 // ---------- orders ----------
+$('checkbar').onsubmit = e => {
+  e.preventDefault();
+  const n = $('supp').value.trim(); if (!n) { $('supp').focus(); return; }
+  const id = today() + '-' + Date.now().toString(36);
+  orders[id] = { client: 'Supplier check \u2013 ' + n, day: today(), created: Date.now(), updated: Date.now(), status: 'open', invoice: '', by: askName(), boxes: [] };
+  curId = id; seen.clear(); saveHead(id); cache(); $('supp').value = ''; render();
+};
 $('orderbar').onsubmit = e => {
   e.preventDefault();
   const c = $('client').value.trim(); if (!c) { $('client').focus(); return; }
@@ -823,6 +837,7 @@ function render() {
   if (o) {
     const k = counted(o);
     $('curname').textContent = o.client;
+    $('wizdn').hidden = isChk(o);
     $('curday').textContent = o.day + (o.by ? ' · by ' + o.by : '') + (o.status === 'done' ? ' · done' + (o.invoice ? ' · ' + o.invoice : '') : '');
     $('curkg').textContent = kg(k.reduce((s, b) => s + b.net, 0)) + ' kg';
     $('curboxes').textContent = k.length + (k.length === 1 ? ' box' : ' boxes');
