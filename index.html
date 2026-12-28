@@ -383,10 +383,14 @@ async function pump() {
   if (sending || !queue.length) return;
   sending = true; net();
   try {
-    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(queue[0]) });
+    // send up to 30 waiting changes in one go (much faster than one box at a time)
+    const n = Math.min(queue.length, 30), body = n > 1 ? { key: KEY, op: 'batch', ops: queue.slice(0, n) } : queue[0];
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
     const j = await r.json();
     if (j.error === 'key') { say('The key is wrong. Tap "Change Sheet link" at the bottom.', 'bad'); sending = false; net(); return; }
-    queue.shift(); ls.set('bs-queue', JSON.stringify(queue));
+    if (j.error === 'op' && n > 1) { const x = queue[0]; const r1 = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(x) }); await r1.json(); queue.shift(); }
+    else queue.splice(0, n);
+    ls.set('bs-queue', JSON.stringify(queue));
   } catch { sending = false; net(); setTimeout(pump, 5000); return; }
   sending = false; net(); pump();
 }
