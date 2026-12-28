@@ -387,7 +387,9 @@ async function pump() {
     const n = Math.min(queue.length, 30), body = n > 1 ? { key: KEY, op: 'batch', ops: queue.slice(0, n) } : queue[0];
     const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
     const j = await r.json();
-    if (j.error === 'key') { say('The key is wrong. Tap "Change Sheet link" at the bottom.', 'bad'); sending = false; net(); return; }
+    // never stop for good: a refused or odd answer is retried, so boxes waiting on the phone are not stuck
+    if (j.error === 'key') { say('The Google Sheet refused the save. Trying again\u2026 (if this stays, send Claude a screenshot)', 'bad'); sending = false; net(); setTimeout(pump, 15000); return; }
+    if (!j.ok && j.error !== 'op') throw new Error('not saved');
     if (j.error === 'op' && n > 1) { const x = queue[0]; const r1 = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(x) }); await r1.json(); queue.shift(); }
     else queue.splice(0, n);
     ls.set('bs-queue', JSON.stringify(queue));
