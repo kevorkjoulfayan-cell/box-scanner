@@ -660,7 +660,7 @@ $('orderbar').onsubmit = e => {
   orders[id] = { client: c, day: today(), created: Date.now(), updated: Date.now(), status: 'open', invoice: '', by: askName(), boxes: [] };
   curId = id; seen.clear(); saveHead(id); cache(); $('client').value = ''; render();
 };
-function oItem(id, x, day) { const k = counted(x); return `<li class="${esc(x.status)}"><button type="button" data-id="${esc(id)}"><span><b>${esc(x.client)}</b><br><span class="st">${day ? esc(fmtD(x.day)) + ' · ' : ''}${x.status === 'open' ? 'Open' : 'Done' + (x.invoice ? ' · ' + esc(x.invoice) : '')}${x.by ? ' · by ' + esc(x.by) : ''}</span></span><span class="r">${kg(k.reduce((s, b) => s + b.net, 0))} kg<br><span class="st">${k.length} ${k.length === 1 ? 'box' : 'boxes'}</span></span></button></li>`; }
+function oItem(id, x, day) { const k = counted(x); return `<li class="${esc(x.status)}"><button type="button" data-id="${esc(id)}"><span><b>${x.no ? '#' + esc(x.no) + ' \u00b7 ' : ''}${esc(x.client)}</b><br><span class="st">${day ? esc(fmtD(x.day)) + ' · ' : ''}${x.status === 'open' ? 'Open' : 'Done' + (x.invoice ? ' · ' + esc(x.invoice) : '')}${x.by ? ' · by ' + esc(x.by) : ''}</span></span><span class="r">${kg(k.reduce((s, b) => s + b.net, 0))} kg<br><span class="st">${k.length} ${k.length === 1 ? 'box' : 'boxes'}</span></span></button></li>`; }
 $('pastf').onsubmit = async e => {
   e.preventDefault();
   const q = $('pastq').value.trim().toLowerCase(), d = $('pastd').value, L = $('plist');
@@ -739,7 +739,7 @@ function openDO(withWizard) {
     r += `<tr class="tot"><th>Total</th>${cols.map(([c, l]) => `<td>${c ? `${sum(l)}<small>${l.length} ${l.length === 1 ? 'box' : 'boxes'}</small>` : ''}</td>`).join('')}</tr>`;
     return `<div class="pg">
 <div class="top"><div class="adr">Bourj Hammoud - Polycarbos Street<br>Beirut - Lebanon<br>Tel: 961 1 247766<br>Mob: 961 3 896602 - 961 3 848196</div><div class="logo">OHANNESS</div></div>
-<div class="title"><b>Delivery Order</b><span>&#8470; ${esc(o.invoice || '')}</span></div>
+<div class="title"><b>Delivery Order</b><span>&#8470; ${esc(o.no || '')}${o.invoice ? ' \u00b7 Inv ' + esc(o.invoice) : ''}</span></div>
 <table class="cl"><tr><th>Client&rsquo;s Name:</th><td>${esc(o.client)}</td></tr><tr><th>Date:</th><td>${esc(fmtD(o.day))}</td></tr></table>
 <table class="g">${r}</table>
 ${last ? `<table class="sum">${cuts.map(([c, l]) => `<tr><td>${esc(c)}</td><td>${l.length} ${l.length === 1 ? 'box' : 'boxes'}</td><td>${sum(l)} kg</td></tr>`).join('')}<tr class="gt"><td>Total</td><td>${all.length} ${all.length === 1 ? 'box' : 'boxes'}</td><td>${sum(all)} kg</td></tr></table>` : ''}
@@ -791,16 +791,16 @@ async function exportXlsx(ids, name, btn) {
   try {
     const X = await loadXLSX();
     const list = ids.map(id => orders[id]).filter(Boolean).sort((a, b) => a.created - b.created);
-    const boxes = [['Date', 'Client', 'Status', 'Invoice', 'Cut', 'Net kg', 'Best before', 'Production', 'Box no.', 'Scanned at', 'Note', 'Scanned by']];
-    const tots = [['Date', 'Client', 'Invoice', 'Cut', 'Boxes', 'Net kg']];
+    const boxes = [['Order no.', 'Date', 'Client', 'Status', 'Invoice', 'Cut', 'Net kg', 'Best before', 'Production', 'Box no.', 'Scanned at', 'Note', 'Scanned by']];
+    const tots = [['Order no.', 'Date', 'Client', 'Invoice', 'Cut', 'Boxes', 'Net kg']];
     for (const o of list) {
-      for (const b of o.boxes || []) { const t = new Date(b.at); boxes.push([o.day, o.client, o.status, o.invoice || '', nm(b.cut), b.net, fmtD(b.exp), fmtD(b.prod), b.typed ? '' : String(b.id).replace(/~.*/, ''), pad(t.getHours()) + ':' + pad(t.getMinutes()), b.dup ? 'scanned twice, not counted' : b.again ? 'also in another order' : FROZEN[b.cut] && FROZEN[b.cut][1] ? 'fixed weight' : b.typed ? 'typed by hand' : '', b.by || o.by || '']); }
-      for (const [c, l] of groups(o)) { const k = l.filter(b => !b.dup); tots.push([o.day, o.client, o.invoice || '', nm(c), k.length, Math.round(k.reduce((s, b) => s + b.net, 0) * 1000) / 1000]); }
+      for (const b of o.boxes || []) { const t = new Date(b.at); boxes.push([o.no || '', o.day, o.client, o.status, o.invoice || '', nm(b.cut), b.net, fmtD(b.exp), fmtD(b.prod), b.typed ? '' : String(b.id).replace(/~.*/, ''), pad(t.getHours()) + ':' + pad(t.getMinutes()), b.dup ? 'scanned twice, not counted' : b.again ? 'also in another order' : FROZEN[b.cut] && FROZEN[b.cut][1] ? 'fixed weight' : b.typed ? 'typed by hand' : '', b.by || o.by || '']); }
+      for (const [c, l] of groups(o)) { const k = l.filter(b => !b.dup); tots.push([o.no || '', o.day, o.client, o.invoice || '', nm(c), k.length, Math.round(k.reduce((s, b) => s + b.net, 0) * 1000) / 1000]); }
     }
     const wb = X.utils.book_new(), w1 = X.utils.aoa_to_sheet(tots), w2 = X.utils.aoa_to_sheet(boxes);
-    w1['!cols'] = [{ wch: 11 }, { wch: 24 }, { wch: 12 }, { wch: 16 }, { wch: 7 }, { wch: 10 }];
-    w2['!cols'] = [{ wch: 11 }, { wch: 24 }, { wch: 7 }, { wch: 12 }, { wch: 16 }, { wch: 9 }, { wch: 11 }, { wch: 11 }, { wch: 24 }, { wch: 8 }, { wch: 24 }];
-    for (const [ws, n] of [[w1, tots.length], [w2, boxes.length]]) for (let r = 2; r <= n; r++) if (ws['F' + r]) ws['F' + r].z = '0.000';
+    w1['!cols'] = [{ wch: 9 }, { wch: 11 }, { wch: 24 }, { wch: 12 }, { wch: 16 }, { wch: 7 }, { wch: 10 }];
+    w2['!cols'] = [{ wch: 9 }, { wch: 11 }, { wch: 24 }, { wch: 7 }, { wch: 12 }, { wch: 16 }, { wch: 9 }, { wch: 11 }, { wch: 11 }, { wch: 24 }, { wch: 8 }, { wch: 24 }];
+    for (const [ws, n] of [[w1, tots.length], [w2, boxes.length]]) for (let r = 2; r <= n; r++) if (ws['G' + r]) ws['G' + r].z = '0.000';
     X.utils.book_append_sheet(wb, w1, 'Totals per cut'); X.utils.book_append_sheet(wb, w2, 'Every box');
     const url = URL.createObjectURL(new Blob([X.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
@@ -844,7 +844,7 @@ function render() {
     const k = counted(o);
     $('curname').textContent = o.client;
     $('wizdn').hidden = isChk(o);
-    $('curday').textContent = o.day + (o.by ? ' · by ' + o.by : '') + (o.status === 'done' ? ' · done' + (o.invoice ? ' · ' + o.invoice : '') : '');
+    $('curday').textContent = (o.no ? '#' + o.no + ' \u00b7 ' : '') + o.day + (o.by ? ' · by ' + o.by : '') + (o.status === 'done' ? ' · done' + (o.invoice ? ' · ' + o.invoice : '') : '');
     $('curkg').textContent = kg(k.reduce((s, b) => s + b.net, 0)) + ' kg';
     $('curboxes').textContent = k.length + (k.length === 1 ? ' box' : ' boxes');
     $('lines').innerHTML = groups(o).map(([c, l]) => {
