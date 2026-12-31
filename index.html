@@ -87,7 +87,7 @@ header h1{font-size:28px}
 
   <section id="cur" hidden>
     <div class="cur">
-      <div><div class="mute" id="curday"></div><h2 id="curname"></h2></div>
+      <div><div class="mute" id="curday"></div><h2 id="curname"></h2><a href="#" id="editname" style="font-size:14px">Edit name</a></div>
       <div class="tot"><div class="big" id="curkg">0.000</div><div class="mute" id="curboxes">0 boxes</div></div>
     </div>
     <div id="camwrap" hidden><video id="video" playsinline muted></video><div id="aim"></div><div id="flash"><b id="flashn"></b><span id="flasht"></span></div><div id="camhint">Point at the square code on the label</div></div>
@@ -646,6 +646,14 @@ $('fzok').onclick = () => {
 
 
 // ---------- orders ----------
+$('editname').onclick = e => {
+  e.preventDefault();
+  const o = orders[curId]; if (!o) return;
+  const pre = isChk(o) ? 'Supplier check \u2013 ' : '', old = o.client.replace(/^Supplier check\s*[\u2013-]\s*/i, '');
+  const n = (prompt(isChk(o) ? 'Supplier name:' : 'Client name:', old) || '').trim();
+  if (!n || n === old) return;
+  o.client = pre + n; saveHead(curId); cache(); render(); say('Name changed to ' + n, 'good');
+};
 $('checkbar').onsubmit = e => {
   e.preventDefault();
   const n = $('supp').value.trim(); if (!n) { $('supp').focus(); return; }
