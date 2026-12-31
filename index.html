@@ -615,7 +615,7 @@ $('gal').onchange = async e => {
 };
 
 // ---------- typed box ----------
-$('manbtn').onclick = () => { $('mancut').innerHTML = [...CUTS, ...Object.keys(BVITEMS)].map(c => `<option value="${esc(c)}">${esc(nm(c))}</option>`).join(''); $('mankg').value = ''; $('mandlg').showModal(); };
+$('manbtn').onclick = () => { $('mancut').innerHTML = [...CUTS, ...CUTS.filter(c => !/ Friboi$/.test(c)).map(c => c + ' Minerva'), ...Object.keys(BVITEMS)].map(c => `<option value="${esc(c)}">${esc(nm(c))}</option>`).join(''); $('mankg').value = ''; $('mandlg').showModal(); };
 $('mancancel').onclick = () => $('mandlg').close();
 $('manok').onclick = () => {
   const n = parseFloat($('mankg').value.replace(',', '.'));
