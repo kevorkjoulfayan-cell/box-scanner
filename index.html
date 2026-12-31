@@ -175,7 +175,8 @@ dialog h2{font-size:24px;margin-bottom:6px}
 </dialog>
 <dialog id="mandlg">
   <h2>Type a box</h2>
-  <p class="mute">For a label that won't scan.</p>
+  <p class="mute">For a label that won't scan. Pick the family, then the item.</p>
+  <div id="manfam" class="fams"></div>
   <select id="mancut" aria-label="Cut"></select>
   <div class="dlgrow"><input id="mankg" inputmode="decimal" placeholder="Net kg, e.g. 13.652" aria-label="Net kg"></div>
   <div class="dlgrow"><button id="mancancel" type="button">Cancel</button><button id="manok" class="primary" type="button">Add box</button></div>
@@ -183,11 +184,13 @@ dialog h2{font-size:24px;margin-bottom:6px}
 <dialog id="fzdlg">
   <h2>Frozen items</h2>
   <p class="mute">Weight per box is filled in; change it if needed. Whole Legs: type each weight, e.g. 45.2 47.8</p>
+  <div id="fzfam" class="fams"></div>
   <select id="fzcut" aria-label="Item"></select>
   <div class="dlgrow"><label for="fzkg" style="flex:0 0 auto;align-self:center">kg per box</label><input id="fzkg" inputmode="decimal" aria-label="kg per box"></div>
   <div class="dlgrow"><input id="fzn" inputmode="numeric" placeholder="Number of boxes, e.g. 5" aria-label="Number of boxes"></div>
   <div class="dlgrow"><button id="fzcancel" type="button">Cancel</button><button id="fzok" class="primary" type="button">Add boxes</button></div>
 </dialog>
+<style>.fams{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}.fams button{min-height:40px;padding:6px 12px;font-size:15px}.fams button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}</style>
 <div id="dov" hidden><div class="dovbar"><button id="dovclose" type="button">Close</button><button id="dovprint" class="primary" type="button">Print</button><button id="dovwiz" type="button">Download Wizard file</button></div><div id="dovmsg"></div><iframe id="dovframe" title="Delivery order"></iframe></div>
 <style>
 #dov{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column}
@@ -615,7 +618,24 @@ $('gal').onchange = async e => {
 };
 
 // ---------- typed box ----------
-$('manbtn').onclick = () => { $('mancut').innerHTML = [...CUTS, ...CUTS.filter(c => !/ Friboi$/.test(c)).map(c => c + ' Minerva'), ...Object.keys(BVITEMS)].map(c => `<option value="${esc(c)}">${esc(nm(c))}</option>`).join(''); $('mankg').value = ''; $('mandlg').showModal(); };
+// Items grouped by family, so the lists stay short
+function fams() {
+  const gj = CUTS.filter(c => !/ Friboi$/.test(c)), fz = Object.keys(FROZEN);
+  return { 'Marfrig (GJ)': gj, 'Minerva': gj.map(c => c + ' Minerva'), 'Friboi': CUTS.filter(c => / Friboi$/.test(c)), 'Beauvallet': Object.keys(BVITEMS), 'Frozen Indian': fz.filter(c => /^Frozen Indian/.test(c)), 'Chicken': fz.filter(c => /Chicken/i.test(c)) };
+}
+const famPick = {};
+function famUI(box, sel, names, key, onPick) {
+  const F = fams(), list = names.filter(n => F[n] && F[n].length);
+  if (!list.includes(famPick[key])) famPick[key] = list[0];
+  const draw = () => {
+    box.innerHTML = list.map(n => `<button type="button" data-f="${esc(n)}" aria-pressed="${n === famPick[key]}">${esc(n)}</button>`).join('');
+    sel.innerHTML = F[famPick[key]].map(c => `<option value="${esc(c)}">${esc(nm(c))}</option>`).join('');
+    if (onPick) onPick();
+  };
+  box.onclick = e => { const b = e.target.closest('button'); if (b) { famPick[key] = b.dataset.f; draw(); } };
+  draw();
+}
+$('manbtn').onclick = () => { famUI($('manfam'), $('mancut'), ['Marfrig (GJ)', 'Minerva', 'Friboi', 'Beauvallet', 'Frozen Indian', 'Chicken'], 'man'); $('mankg').value = ''; $('mandlg').showModal(); };
 $('mancancel').onclick = () => $('mandlg').close();
 $('manok').onclick = () => {
   const n = parseFloat($('mankg').value.replace(',', '.'));
@@ -626,7 +646,7 @@ $('manok').onclick = () => {
 };
 
 // ---------- frozen Indian (fixed weight, no barcode) ----------
-$('fzbtn').onclick = () => { $('fzcut').innerHTML = Object.keys(FROZEN).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join(''); $('fzn').value = ''; fzSet(); $('fzdlg').showModal(); };
+$('fzbtn').onclick = () => { famUI($('fzfam'), $('fzcut'), ['Frozen Indian', 'Chicken'], 'fz', fzSet); $('fzn').value = ''; $('fzdlg').showModal(); };
 // Whole Legs have no fixed weight: each weight is typed (several at once, separated by spaces)
 function fzSet() { const w = FROZEN[$('fzcut').value][1]; $('fzkg').value = w || ''; $('fzkg').placeholder = w ? '' : 'e.g. 45.2 47.8 46.1'; $('fzn').hidden = !w; }
 $('fzcut').onchange = fzSet;
