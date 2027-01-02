@@ -127,6 +127,7 @@ header h1{font-size:28px}
     <button id="copyw" type="button">Copy every box weight</button>
     <button id="xlsone" type="button">Download Excel (this order)</button>
     <button id="wizdn" type="button">Wizard file + delivery order</button>
+    <button id="chkprint" type="button" hidden>Print supplier check</button>
     <button id="rmall" type="button">Remove all boxes</button>
     <button id="wizbtn" type="button" hidden>File for Wizard</button>
     <button id="dnbtn" type="button" hidden>Print delivery order</button>
@@ -797,6 +798,7 @@ $('lines').onclick = async e => {
   if (j >= 0) { o.boxes.splice(j, 1); send({ op: 'removeBox', id: curId, boxId: b.id }); cache(); }
   render();
 };
+$('chkprint').onclick = () => openDO(false);
 $('rmall').onclick = async () => {
   const o = orders[curId]; if (!o || !(o.boxes || []).length) return;
   const n = o.boxes.length, t = kg(o.boxes.reduce((s, b) => s + (b.dup ? 0 : b.net), 0));
@@ -849,11 +851,11 @@ function openDO(withWizard) {
     r += `<tr class="tot"><th>Total</th>${cols.map(([c, l]) => `<td>${c ? `${sum(l)}<small>${l.length} ${l.length === 1 ? 'box' : 'boxes'}</small>` : ''}</td>`).join('')}</tr>`;
     return `<div class="pg">
 <div class="top"><div class="adr">Bourj Hammoud - Polycarbos Street<br>Beirut - Lebanon<br>Tel: 961 1 247766<br>Mob: 961 3 896602 - 961 3 848196</div><div class="logo">OHANNESS</div></div>
-<div class="title"><b>Delivery Order</b><span>&#8470; ${esc(o.no || '')}${o.invoice ? ' \u00b7 Inv ' + esc(o.invoice) : ''}</span></div>
-<table class="cl"><tr><th>Client&rsquo;s Name:</th><td>${esc(o.client)}</td></tr><tr><th>Date:</th><td>${esc(fmtD(o.day))}</td></tr></table>
+<div class="title"><b>${isChk(o) ? 'Supplier Check' : 'Delivery Order'}</b><span>&#8470; ${esc(o.no || '')}${o.invoice ? ' \u00b7 Inv ' + esc(o.invoice) : ''}</span></div>
+<table class="cl"><tr><th>${isChk(o) ? 'Supplier&rsquo;s Name:' : 'Client&rsquo;s Name:'}</th><td>${esc(isChk(o) ? o.client.replace(/^Supplier check\s*[\u2013-]\s*/i, '') : o.client)}</td></tr><tr><th>Date:</th><td>${esc(fmtD(o.day))}</td></tr></table>
 <table class="g">${r}</table>
 ${last ? `<table class="sum">${cuts.map(([c, l]) => `<tr><td>${esc(c)}</td><td>${l.length} ${l.length === 1 ? 'box' : 'boxes'}</td><td>${sum(l)} kg</td></tr>`).join('')}<tr class="gt"><td>Total</td><td>${all.length} ${all.length === 1 ? 'box' : 'boxes'}</td><td>${sum(all)} kg</td></tr></table>` : ''}
-<div class="sig"><div>Management</div><div>Driver</div><div>Customer Signature</div></div></div>`;
+<div class="sig">${isChk(o) ? '<div>Management</div><div>Received by</div><div>Supplier Signature</div>' : '<div>Management</div><div>Driver</div><div>Customer Signature</div>'}</div></div>`;
   };
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Delivery order ${esc(o.client)} ${esc(fmtD(o.day))}</title><style>
 @page{size:A4;margin:10mm}
@@ -953,7 +955,7 @@ function render() {
   if (o) {
     const k = counted(o);
     $('curname').textContent = o.client;
-    $('wizdn').hidden = isChk(o);
+    $('wizdn').hidden = isChk(o); $('chkprint').hidden = !isChk(o);
     $('curday').textContent = (o.no ? '#' + o.no + ' \u00b7 ' : '') + o.day + (o.by ? ' · by ' + o.by : '') + (o.status === 'done' ? ' · done' + (o.invoice ? ' · ' + o.invoice : '') : '');
     $('curkg').textContent = kg(k.reduce((s, b) => s + b.net, 0)) + ' kg';
     $('curboxes').textContent = k.length + (k.length === 1 ? ' box' : ' boxes');
