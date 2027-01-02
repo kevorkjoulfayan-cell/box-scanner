@@ -234,7 +234,7 @@ const Parse = (() => {
     if (!Object.keys(ais).length) return null;
     const out = {};
     for (const [ai, v] of Object.entries(ais)) {
-      if (/^310\d$/.test(ai)) out.net = +v / 10 ** +ai[3];
+      if (/^310\d$/.test(ai)) { out.net = +v / 10 ** +ai[3]; out.dec = +ai[3]; }
       if (/^330\d$/.test(ai)) out.gross = +v / 10 ** +ai[3];
       if (ai === '01') out.gtin = v;
       if (ai === '00') out.sscc = v;
@@ -328,8 +328,9 @@ const Parse = (() => {
     if (weights.length === 1) {
       const w = weights[0];
       const id = serials.length === 1 ? serials[0] : 'W' + (w.gtin || '') + '-' + w.net + '-' + (w.gross || '');
-      return { boxes: [dates({ id, code: w.gtin ? 'G' + w.gtin : '', gtin: w.gtin, net: w.net, gross: w.gross, src: 'long barcode' })] };
+      return { boxes: [dates({ id, code: w.gtin ? 'G' + w.gtin : '', gtin: w.gtin, net: w.net, gross: w.gross, fri: w.dec === 2, src: 'long barcode' })] };
     }
+    if (weights.length < 2 && isFri(results)) return { boxes: [], hint: true, fri: true, note: 'Friboi label: the weight is in the LONG barcode at the bottom left (the one with (3102) under it). Move closer, hold the phone sideways and level.' };
     if (exps.length || prods.length) return { boxes: [], dates: { exp: exps.length === 1 ? exps[0] : '', prod: prods.length === 1 ? prods[0] : '' } };
     // Other GS1 barcodes on the label (box no. (00), product (01) without weight): not an error, just nothing to add
     if (!results.some(r => r.format === 'DataMatrix') && results.every(r => { const t = r.text.trim(); return /^\(\d/.test(t) || /^\d{22}$/.test(t) || /^\d{6,12}[A-Z]{1,3}$/.test(t) || gs1raw(t.replace(/<GS>/g, '\x1d')); }))
@@ -340,7 +341,76 @@ const Parse = (() => {
       return { boxes: [], hint: true, note: 'This label has no weight in the square code. Point the camera at the LONG barcode at the top right (the one with (3103) under it), held level and close.' };
     return { boxes: [], note: results.length ? 'A code was read but it holds no weight. Get the whole label in the photo.' : 'No code found. Hold the phone closer, keep it still, and make sure the label is lit.' };
   }
-  return { dm, gs1, gs1raw, bv, mn, scanned, boxes, ymd };
+  // ---- Friboi / JBS labels ----
+  // The weight sits in a very fine long barcode (3102) just under the box number barcode (00), often too fine for the
+  // normal reader. Use the (00) barcode to find it, straighten it and average many rows before reading it.
+  const isFri = results => results.some(r => /^\d{8}[A-Z]{2}$/.test(r.text.trim()));
+  const gtinOk = g => { let t = 0; for (let i = 0; i < 13; i++) t += +g[i] * (i % 2 ? 1 : 3); return (10 - t % 10) % 10 === +g[13]; };
+  function friText(t) {
+    const m = /^\(01\)(\d{14})\(3102\)(\d{6})\(3302\)(\d{6})\(30\)\d{1,3}$/.exec(t.trim());
+    if (!m || !gtinOk(m[1])) return null;
+    const net = +m[2] / 100, tare = +m[3] / 100 - net;
+    return net > 1 && net < 60 && tare > 0.1 && tare < 4 ? t.trim() : null;
+  }
+  // img = ImageData, s = the (00) result with its position. Returns up to `max` one-line pictures, sharpest first.
+  function friStrips(img, s, max = 10) {
+    const p = s.position, W0 = img.width, H0 = img.height, D = img.data;
+    const Lx = (p.topLeft.x + p.bottomLeft.x) / 2, Ly = (p.topLeft.y + p.bottomLeft.y) / 2;
+    const Rx = (p.topRight.x + p.bottomRight.x) / 2, Ry = (p.topRight.y + p.bottomRight.y) / 2;
+    const W = Math.hypot(Rx - Lx, Ry - Ly); if (W < 120) return [];
+    const ux = (Rx - Lx) / W, uy = (Ry - Ly) / W, n = Math.min(2400, Math.round(W * 1.4 * 3)), step = W * 1.4 / n;
+    const rows = Math.max(6, Math.round(W * .03));
+    const px = (x, y) => {
+      if (x < 0 || y < 0 || x >= W0 - 1 || y >= H0 - 1) return 255;
+      const a = x | 0, b = y | 0, fx = x - a, fy = y - b, i = (b * W0 + a) * 4, j = i + W0 * 4;
+      return (D[i + 1] * (1 - fx) + D[i + 5] * fx) * (1 - fy) + (D[j + 1] * (1 - fx) + D[j + 5] * fx) * fy;
+    };
+    // one averaged line: v = distance below the (00) barcode, sl = extra tilt, sh = lean of the bars
+    const line = (v, sl, sh, every) => {
+      const m = Math.floor(n / every), out = new Float32Array(m);
+      for (let k = 0; k < rows; k++) for (let i = 0; i < m; i++) {
+        const a = -.07 * W + i * every * step + sh * (k - rows / 2), d = v + (k - rows / 2) + sl * (a - W * .6);
+        out[i] += px(Lx + ux * a - uy * d, Ly + uy * a + ux * d);
+      }
+      let e = 0; for (let i = 0; i < m; i++) { out[i] /= rows; if (i) e += Math.abs(out[i] - out[i - 1]); }
+      return { out, e, v, sl, sh };
+    };
+    const c = [];
+    for (const f of [.26, .33, .4]) for (let sl = -.06; sl < .061; sl += .015) for (let sh = -.24; sh < .25; sh += .04) c.push(line(f * W, sl, sh, 3));
+    c.sort((a, b) => b.e - a.e);
+    const fine = [];
+    for (const b of c.slice(0, 3)) for (const ds of [-.0075, 0, .0075]) for (const dh of [-.02, 0, .02]) fine.push(line(b.v, b.sl + ds, b.sh + dh, 1));
+    fine.sort((a, b) => b.e - a.e);
+    return fine.slice(0, max).map(({ out }) => {
+      const R = Math.max(4, Math.round(W * .016 / step)), q = new Float32Array(n); let sum = 0, cnt = 0, lo = 1e9, hi = -1e9;
+      for (let i = -R; i < n; i++) {
+        if (i + R < n) { sum += out[i + R]; cnt++; } if (i - R - 1 >= 0) { sum -= out[i - R - 1]; cnt--; }
+        if (i >= 0) { q[i] = out[i] + 2 * (out[i] - sum / cnt); if (q[i] < lo) lo = q[i]; if (q[i] > hi) hi = q[i]; }
+      }
+      const pad = 60, w = n + 2 * pad, h = 24, d = new Uint8ClampedArray(w * h * 4).fill(255);
+      for (let i = 0; i < n; i++) { const g = (q[i] - lo) / (hi - lo || 1) * 255; for (let y = 0; y < h; y++) { const o = (y * w + i + pad) * 4; d[o] = d[o + 1] = d[o + 2] = g; } }
+      return { data: d, width: w, height: h };
+    });
+  }
+  const friSeen = new Map(); // box number (00) -> weight barcode already read
+  // read(strip) -> list of texts. Returns the results with the weight barcode added. Two equal readings are needed.
+  async function friboi(img, results, read) {
+    if (!isFri(results) || results.some(r => /\(310\d\)/.test(r.text))) return results;
+    const ss = results.filter(r => /^\(00\)\d{18}$/.test(r.text.trim()));
+    if (new Set(ss.map(r => r.text)).size !== 1) return results;
+    let hit = friSeen.get(ss[0].text);
+    if (!hit) {
+      const votes = new Map();
+      for (const s of friStrips(img, ss[0])) {
+        for (const t of await read(s)) { const k = friText(t); if (k) votes.set(k, (votes.get(k) || 0) + 1); }
+        const v = [...votes].find(x => x[1] >= 2);
+        if (v) { if (votes.size === 1) hit = v[0]; break; }
+      }
+      if (hit) friSeen.set(ss[0].text, hit);
+    }
+    return hit ? [...results, { format: 'Code128', text: hit }] : results;
+  }
+  return { dm, gs1, gs1raw, bv, mn, scanned, boxes, ymd, friboi, isFri };
 })();
 if (typeof module !== 'undefined') module.exports = Parse;
 
@@ -352,7 +422,7 @@ const $ = id => document.getElementById(id);
 // Labels that are known before anyone scans them (product code -> cut)
 const FRESH = { 'Fresh Sejok': '857', 'Fresh Makanek': '858' };
 const BVITEMS = { 'Beauvallet Frozen Fat': '173', 'Beauvallet Frozen Shoulder': '163', 'Beauvallet Frozen Neck': '157', 'Beauvallet Frozen Chuck': '160' };
-const KNOWN = { G97898430860556: 'Eyeround Friboi', MN97955: 'Knuckle Minerva', BV7901018801555: 'Beauvallet Frozen Neck', BV7901018801647: 'Beauvallet Frozen Shoulder', BV7901018801586: 'Beauvallet Frozen Fat', BV7901018801616: 'Beauvallet Frozen Fat' };
+const KNOWN = { G97898430860556: 'Eyeround Friboi', G97898302294205: 'Knuckle Friboi', G97896031263547: 'Heart of Rump Friboi', MN97955: 'Knuckle Minerva', BV7901018801555: 'Beauvallet Frozen Neck', BV7901018801647: 'Beauvallet Frozen Shoulder', BV7901018801586: 'Beauvallet Frozen Fat', BV7901018801616: 'Beauvallet Frozen Fat' };
 const CUTS = ['Knuckle','Topside','Flat','Eyeround','Eyeround Friboi','Striploin','Cuberoll','Heart of Rump','Tenderloin','Heel','Neck','Shoulder','Chuck','Brisket','Chuck-Tender'];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -426,6 +496,9 @@ const ready = (async () => {
 })();
 ready.catch(() => say('The barcode reader did not load. Reload the page.', 'bad'));
 const OPTS = { formats: ['DataMatrix', 'Code128'], tryHarder: true, maxNumberOfSymbols: 6, textMode: 'HRI' };
+
+const STRIP = { formats: ['Code128'], tryHarder: true, maxNumberOfSymbols: 1, textMode: 'HRI' };
+const readStrip = async s => (await ZXingWASM.readBarcodesFromImageData(new ImageData(s.data, s.width, s.height), STRIP)).map(x => x.text);
 
 // ---------- messages and sound ----------
 let msgT, audio;
@@ -507,12 +580,12 @@ async function addBoxes(found, fromCamera) {
   if (!orders[curId]) return 0;
   let added = 0, last = '';
   for (const b of found) {
-    let cut = (b.code && (cuts[b.code] || KNOWN[b.code])) || (b.gtin && (cuts['G' + b.gtin] || KNOWN['G' + b.gtin]));
+    let cut = (b.code && (KNOWN[b.code] || cuts[b.code])) || (b.gtin && (KNOWN['G' + b.gtin] || cuts['G' + b.gtin]));
     if (!cut) {
       beep(true);
       const isMn = /^MN/.test(b.code);
       const isBv = /^BV/.test(b.code);
-      cut = await askCut(`New ${isMn ? 'Minerva ' : isBv ? 'Beauvallet ' : ''}product code ${b.code.replace(/^(MN|BV|[A-Z])/, '')} · box of ${kg(b.net)} kg`, isBv ? Object.keys(BVITEMS) : CUTS);
+      cut = await askCut(`New ${isMn ? 'Minerva ' : isBv ? 'Beauvallet ' : ''}product code ${b.code.replace(/^(MN|BV|[A-Z])/, '')} · box of ${kg(b.net)} kg`, isBv ? Object.keys(BVITEMS) : b.fri ? fams()['Friboi'] : CUTS);
       if (!cut) continue;
       if (isMn && !/ Minerva$/.test(cut)) cut += ' Minerva';
       saveCut(b.code, cut);
@@ -570,6 +643,7 @@ let torchOn = false;
 $('torch').onclick = async () => { try { torchOn = !torchOn; await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: torchOn }] }); } catch {} };
 document.addEventListener('visibilitychange', () => { if (document.hidden && running) stopCam(); });
 
+let friFrom = 0, friAt = 0; // a Friboi label in view without a weight: give it a moment before showing the tip
 async function tick() {
   if (!running) return;
   const v = $('video');
@@ -580,14 +654,15 @@ async function tick() {
       // read the middle of the picture (inside the frame) at good resolution
       const w = v.videoWidth, h = v.videoHeight, sx = w * .1, sy = h * .1, sw = w * .8, sh = h * .8;
       cv.width = sw; cv.height = sh; cx.drawImage(v, sx, sy, sw, sh, 0, 0, sw, sh);
-      const r = await ZXingWASM.readBarcodesFromImageData(cx.getImageData(0, 0, sw, sh), OPTS);
+      const im = cx.getImageData(0, 0, sw, sh);
+      const r = await Parse.friboi(im, await ZXingWASM.readBarcodesFromImageData(im, OPTS), readStrip);
       const p = Parse.boxes(r), now = Date.now();
       const fresh = p.boxes.filter(b => !(seen.get(b.id) > now - 4000));
       for (const b of p.boxes) seen.set(b.id, now);
       if (r.length) { $('aim').classList.add('hit'); setTimeout(() => $('aim').classList.remove('hit'), 250); }
       if (fresh.length) await addBoxes(fresh, true);
       else if (!p.boxes.length && p.dates) attachDates(p.dates, true);
-      else if (!p.boxes.length && p.hint) hintOnce(p.note);
+      else if (!p.boxes.length && p.hint) { if (!p.fri) hintOnce(p.note); else { if (now - friAt > 3000) friFrom = now; friAt = now; if (now - friFrom > 1500) hintOnce(p.note); } }
       else if (!p.boxes.length && p.quiet) {}
       else if (!p.boxes.length && r.length) unknownLabel(r);
     } catch {}
@@ -612,7 +687,13 @@ $('gal').onchange = async e => {
   let all = [], note = '', dates = null;
   for (const f of files) {
     await ready;
-    const rr = await ZXingWASM.readBarcodes(f, { ...OPTS, maxNumberOfSymbols: 40 }), p = Parse.boxes(rr);
+    let rr = await ZXingWASM.readBarcodes(f, { ...OPTS, maxNumberOfSymbols: 40 });
+    if (Parse.isFri(rr)) try {
+      const bm = await createImageBitmap(f), c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height;
+      const g = c.getContext('2d'); g.drawImage(bm, 0, 0); const im = g.getImageData(0, 0, c.width, c.height);
+      rr = await Parse.friboi(im, await ZXingWASM.readBarcodesFromImageData(im, OPTS), readStrip);
+    } catch {}
+    const p = Parse.boxes(rr);
     all.push(...p.boxes); if (!p.boxes.length) { note = p.note; if (p.dates) dates = p.dates; if (rr.length && !p.dates && !p.hint && !p.quiet) note = 'Code read, but this label type is new. Send Claude a screenshot. Code: ' + rr.map(x => x.format + ': ' + x.text).join(' | ').slice(0, 160); }
   }
   if (all.length) await addBoxes(all); else if (dates) attachDates(dates); else say(note || 'No label found.', 'bad');
@@ -622,7 +703,7 @@ $('gal').onchange = async e => {
 // Items grouped by family, so the lists stay short
 function fams() {
   const gj = CUTS.filter(c => !/ Friboi$/.test(c)), fz = Object.keys(FROZEN);
-  return { 'Marfrig (GJ)': gj, 'Minerva': gj.map(c => c + ' Minerva'), 'Friboi': CUTS.filter(c => / Friboi$/.test(c)), 'Beauvallet': Object.keys(BVITEMS), 'Frozen Indian': fz.filter(c => /^Frozen Indian/.test(c)), 'Chicken': fz.filter(c => /Chicken/i.test(c)), 'Fresh': Object.keys(FRESH) };
+  return { 'Marfrig (GJ)': gj, 'Minerva': gj.map(c => c + ' Minerva'), 'Friboi': gj.map(c => c + ' Friboi'), 'Beauvallet': Object.keys(BVITEMS), 'Frozen Indian': fz.filter(c => /^Frozen Indian/.test(c)), 'Chicken': fz.filter(c => /Chicken/i.test(c)), 'Fresh': Object.keys(FRESH) };
 }
 const famPick = {};
 function famUI(box, sel, names, key, onPick) {
